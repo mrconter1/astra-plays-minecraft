@@ -34,6 +34,8 @@ export const config = {
     password: str('RCON_PASSWORD', 'astra'),
   },
   harness: {
+    tickMode: (str('TICK_MODE', 'think') === 'strict' ? 'strict' : 'think') as 'think' | 'strict',
+    actionTimeoutMs: num('ACTION_TIMEOUT_S', 20) * 1000,
     ticksPerStep: num('TICKS_PER_STEP', 20),
     shotWidth: num('SHOT_WIDTH', 768),
     shotHeight: num('SHOT_HEIGHT', 512),

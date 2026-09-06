@@ -1,0 +1,621 @@
+import pathfinderPkg from 'mineflayer-pathfinder'
+import { Vec3 } from 'vec3'
+import { config } from '../config.js'
+import type { Astra } from './connect.js'
+
+const { pathfinder, Movements, goals } = pathfinderPkg
+
+/** JSON Schema for one tool, in the shape OpenRouter/OpenAI expect. */
+export interface ToolSchema {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: {
+      type: 'object'
+      properties: Record<string, unknown>
+      required?: string[]
+      additionalProperties: false
+    }
+  }
+}
+
+export interface ActionContext {
+  bot: Astra
+  /** Astra's own notebook, persisted across compaction. */
+  remember: (note: string) => void
+  setGoal: (goal: string) => void
+}
+
+export interface Action {
+  name: string
+  description: string
+  properties: Record<string, unknown>
+  required?: string[]
+  /** Returns a short human-readable account of what happened, good and bad. */
+  run: (ctx: ActionContext, args: Record<string, unknown>) => Promise<string>
+}
+
+// ------------------------------------------------------------------ helpers
+
+const DEG = Math.PI / 180
+
+/** Yaw for each compass point under mineflayer's forward = (-sin yaw, ., -cos yaw). */
+const YAW_BY_COMPASS: Record<string, number> = {
+  north: 0,
+  northwest: 45 * DEG,
+  west: 90 * DEG,
+  southwest: 135 * DEG,
+  south: 180 * DEG,
+  southeast: -135 * DEG,
+  east: -90 * DEG,
+  northeast: -45 * DEG,
+}
+
+function str(args: Record<string, unknown>, key: string, fallback = ''): string {
+  const v = args[key]
+  return typeof v === 'string' ? v : fallback
+}
+
+function num(args: Record<string, unknown>, key: string, fallback: number): number {
+  const v = args[key]
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
+  return Number.isFinite(n) ? n : fallback
+}
+
+function bool(args: Record<string, unknown>, key: string, fallback = false): boolean {
+  const v = args[key]
+  return typeof v === 'boolean' ? v : fallback
+}
+
+function pos(p: { x: number; y: number; z: number }): string {
+  return `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`
+}
+
+/** Every action is bounded: a stuck dig must not stall the whole run. */
+export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${what} timed out after ${ms / 1000}s`)), ms),
+    ),
+  ])
+}
+
+function setControls(bot: Astra, on: Partial<Record<string, boolean>>): void {
+  for (const [k, v] of Object.entries(on)) {
+    bot.setControlState(k as never, Boolean(v))
+  }
+}
+
+function clearControls(bot: Astra): void {
+  setControls(bot, {
+    forward: false,
+    back: false,
+    left: false,
+    right: false,
+    jump: false,
+    sprint: false,
+  })
+}
+
+/** Finds an item in the inventory by exact name, then by loose substring. */
+function findItem(bot: Astra, query: string) {
+  const q = query.toLowerCase().replace(/\s+/g, '_')
+  const items = bot.inventory.items()
+  return (
+    items.find((i) => i.name === q) ??
+    items.find((i) => i.name.includes(q)) ??
+    items.find((i) => i.displayName.toLowerCase().includes(query.toLowerCase()))
+  )
+}
+
+let movementsCache: InstanceType<typeof Movements> | null = null
+
+function ensurePathfinder(bot: Astra): void {
+  if (!bot.pathfinder) bot.loadPlugin(pathfinder)
+  if (!movementsCache) {
+    movementsCache = new Movements(bot)
+    movementsCache.allowSprinting = true
+    movementsCache.canDig = true
+  }
+  bot.pathfinder.setMovements(movementsCache)
+}
+
+// ------------------------------------------------------------------ actions
+
+export const ACTIONS: Action[] = [
+  {
+    name: 'turn',
+    description:
+      'Turn to face a compass direction, or rotate by a number of degrees. Positive degrees turn left. ' +
+      'The next screenshot shows the new view.',
+    properties: {
+      compass: {
+        type: 'string',
+        enum: Object.keys(YAW_BY_COMPASS),
+        description: 'Absolute direction to face. Use this or degrees, not both.',
+      },
+      degrees: {
+        type: 'number',
+        description: 'Relative turn in degrees, positive is left, negative is right.',
+      },
+    },
+    async run({ bot }, args) {
+      const compass = str(args, 'compass')
+      if (compass && compass in YAW_BY_COMPASS) {
+        await bot.look(YAW_BY_COMPASS[compass]!, bot.entity.pitch, true)
+        return `Turned to face ${compass}.`
+      }
+      const degrees = num(args, 'degrees', 0)
+      if (degrees === 0) return 'No turn requested; give either compass or degrees.'
+      await bot.look(bot.entity.yaw + degrees * DEG, bot.entity.pitch, true)
+      return `Turned ${Math.abs(degrees)} degrees ${degrees > 0 ? 'left' : 'right'}.`
+    },
+  },
+
+  {
+    name: 'look_vertical',
+    description:
+      'Tilt the view up or down without turning. Use this to look at the sky, at your feet, ' +
+      'or at a block above or below you before mining it.',
+    properties: {
+      direction: {
+        type: 'string',
+        enum: ['up', 'down', 'level'],
+        description: '"level" resets the pitch to the horizon.',
+      },
+      degrees: {
+        type: 'number',
+        description: 'How far to tilt, default 30. Ignored for "level". Pitch is clamped to +/-90.',
+      },
+    },
+    required: ['direction'],
+    async run({ bot }, args) {
+      const direction = str(args, 'direction', 'level')
+      const degrees = num(args, 'degrees', 30)
+
+      if (direction === 'level') {
+        await bot.look(bot.entity.yaw, 0, true)
+        return 'Looking level at the horizon.'
+      }
+
+      const delta = (direction === 'up' ? degrees : -degrees) * DEG
+      const pitch = Math.max(-89 * DEG, Math.min(89 * DEG, bot.entity.pitch + delta))
+      await bot.look(bot.entity.yaw, pitch, true)
+      return `Looking ${direction}; pitch is now ${Math.round(pitch / DEG)} degrees.`
+    },
+  },
+
+  {
+    name: 'move',
+    description:
+      'Walk in a direction relative to where you are facing, for roughly a number of blocks. ' +
+      'Stops early if you hit a wall. For anything further than a few blocks prefer go_to.',
+    properties: {
+      direction: { type: 'string', enum: ['forward', 'back', 'left', 'right'] },
+      blocks: { type: 'number', description: 'Roughly how many blocks to travel, default 3, max 20.' },
+      sprint: { type: 'boolean', description: 'Sprint, which costs hunger. Default false.' },
+      jump: { type: 'boolean', description: 'Hold jump while moving, to climb a one-block step.' },
+    },
+    required: ['direction'],
+    async run({ bot }, args) {
+      const direction = str(args, 'direction', 'forward')
+      const blocks = Math.max(0.5, Math.min(20, num(args, 'blocks', 3)))
+      const start = bot.entity.position.clone()
+
+      // Roughly 4.3 blocks/second walking, 5.6 sprinting, plus a little slack.
+      const sprint = bool(args, 'sprint')
+      const budgetMs = Math.min((blocks / (sprint ? 5.6 : 4.3)) * 1000 + 600, config.harness.actionTimeoutMs)
+
+      setControls(bot, { [direction]: true, sprint, jump: bool(args, 'jump') })
+
+      const deadline = Date.now() + budgetMs
+      while (Date.now() < deadline) {
+        if (bot.entity.position.distanceTo(start) >= blocks) break
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      clearControls(bot)
+
+      const travelled = bot.entity.position.distanceTo(start)
+      const where = pos(bot.entity.position)
+      if (travelled < 0.4) return `Barely moved (${travelled.toFixed(1)} blocks) - something is blocking the way. Now at ${where}.`
+      return `Moved ${direction} ${travelled.toFixed(1)} blocks. Now at ${where}.`
+    },
+  },
+
+  {
+    name: 'go_to',
+    description:
+      'Pathfind to coordinates, walking around and through obstacles. This is the reliable way to ' +
+      'reach anything more than a few blocks away, including a block you saw in nearbyBlocks.',
+    properties: {
+      x: { type: 'number' },
+      y: { type: 'number' },
+      z: { type: 'number' },
+      range: { type: 'number', description: 'How close is close enough, in blocks. Default 1.' },
+    },
+    required: ['x', 'y', 'z'],
+    async run({ bot }, args) {
+      ensurePathfinder(bot)
+      const x = num(args, 'x', 0)
+      const y = num(args, 'y', 0)
+      const z = num(args, 'z', 0)
+      const range = Math.max(0, num(args, 'range', 1))
+
+      try {
+        await withTimeout(
+          bot.pathfinder.goto(new goals.GoalNear(x, y, z, range)),
+          config.harness.actionTimeoutMs,
+          'pathfinding',
+        )
+        return `Arrived near ${pos({ x, y, z })}. Now at ${pos(bot.entity.position)}.`
+      } catch (e) {
+        bot.pathfinder.stop()
+        clearControls(bot)
+        return `Could not reach ${pos({ x, y, z })}: ${(e as Error).message}. Stopped at ${pos(bot.entity.position)}.`
+      }
+    },
+  },
+
+  {
+    name: 'jump',
+    description: 'Jump once, in place or while moving forward.',
+    properties: {
+      forward: { type: 'boolean', description: 'Jump forward rather than straight up.' },
+    },
+    async run({ bot }, args) {
+      setControls(bot, { jump: true, forward: bool(args, 'forward') })
+      await new Promise((r) => setTimeout(r, 500))
+      clearControls(bot)
+      return `Jumped. Now at ${pos(bot.entity.position)}.`
+    },
+  },
+
+  {
+    name: 'mine_block',
+    description:
+      'Break a block. Give coordinates, or a block name to break the nearest one of that kind. ' +
+      'You must be within about 4 blocks of it, so go_to first if it is further away. ' +
+      'The right tool must be equipped for the drop to be collected.',
+    properties: {
+      name: { type: 'string', description: 'Block name, for example oak_log or stone.' },
+      x: { type: 'number' },
+      y: { type: 'number' },
+      z: { type: 'number' },
+    },
+    async run({ bot }, args) {
+      const name = str(args, 'name')
+      let target = null
+
+      if (args.x !== undefined && args.z !== undefined) {
+        target = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+      } else if (name) {
+        const id = bot.registry.blocksByName[name]?.id
+        if (id === undefined) return `There is no block called "${name}".`
+        const found = bot.findBlock({ matching: [id], maxDistance: 5 })
+        target = found
+      } else {
+        target = bot.blockAtCursor(5)
+      }
+
+      if (!target) return `Found no such block within reach. Move closer with go_to first.`
+      if (target.name === 'air') return 'That position is air; there is nothing to break.'
+      if (!bot.canDigBlock(target)) {
+        return `Cannot break ${target.name} at ${pos(target.position)} - it is out of reach or unbreakable by hand.`
+      }
+
+      const before = bot.inventory.items().reduce((n, i) => n + i.count, 0)
+      try {
+        await withTimeout(bot.dig(target), config.harness.actionTimeoutMs, `digging ${target.name}`)
+      } catch (e) {
+        try {
+          bot.stopDigging()
+        } catch {
+          // Not digging any more; nothing to stop.
+        }
+        return `Failed to break ${target.name} at ${pos(target.position)}: ${(e as Error).message}`
+      }
+
+      const after = bot.inventory.items().reduce((n, i) => n + i.count, 0)
+      const picked = after - before
+      return (
+        `Broke ${target.name} at ${pos(target.position)}.` +
+        (picked > 0 ? ` Picked up ${picked} item(s).` : ' The drop has not been collected yet; walk over it.')
+      )
+    },
+  },
+
+  {
+    name: 'place_block',
+    description:
+      'Place a block from your inventory against a surface. Give the coordinates of an existing ' +
+      'block to place against, and which face of it to build on.',
+    properties: {
+      name: { type: 'string', description: 'Item name to place, for example dirt or crafting_table.' },
+      x: { type: 'number', description: 'X of the existing block to place against.' },
+      y: { type: 'number' },
+      z: { type: 'number' },
+      face: {
+        type: 'string',
+        enum: ['top', 'bottom', 'north', 'south', 'east', 'west'],
+        description: 'Which face of the reference block to build on. Default top.',
+      },
+    },
+    required: ['name', 'x', 'y', 'z'],
+    async run({ bot }, args) {
+      const name = str(args, 'name')
+      const item = findItem(bot, name)
+      if (!item) return `You have no ${name} in your inventory.`
+
+      const reference = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+      if (!reference || reference.name === 'air') {
+        return 'There is no solid block at those coordinates to place against.'
+      }
+
+      const faces: Record<string, Vec3> = {
+        top: new Vec3(0, 1, 0),
+        bottom: new Vec3(0, -1, 0),
+        north: new Vec3(0, 0, -1),
+        south: new Vec3(0, 0, 1),
+        east: new Vec3(1, 0, 0),
+        west: new Vec3(-1, 0, 0),
+      }
+      const face = faces[str(args, 'face', 'top')] ?? faces.top!
+
+      try {
+        await bot.equip(item, 'hand')
+        await withTimeout(bot.placeBlock(reference, face), config.harness.actionTimeoutMs, 'placing block')
+        return `Placed ${item.name} against ${reference.name} at ${pos(reference.position)}.`
+      } catch (e) {
+        return `Could not place ${item.name}: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'craft',
+    description:
+      'Craft an item. Anything needing a 3x3 grid requires a crafting table within reach; ' +
+      '2x2 recipes can be crafted anywhere. Fails clearly if you lack the ingredients.',
+    properties: {
+      item: { type: 'string', description: 'Item to craft, for example crafting_table or wooden_pickaxe.' },
+      count: { type: 'number', description: 'How many times to run the recipe. Default 1.' },
+    },
+    required: ['item'],
+    async run({ bot }, args) {
+      const itemName = str(args, 'item').toLowerCase().replace(/\s+/g, '_')
+      const def = bot.registry.itemsByName[itemName]
+      if (!def) return `There is no item called "${itemName}".`
+
+      const tableId = bot.registry.blocksByName['crafting_table']?.id
+      const table = tableId === undefined ? null : bot.findBlock({ matching: [tableId], maxDistance: 4 })
+
+      const recipes = bot.recipesFor(def.id, null, 1, table)
+      if (recipes.length === 0) {
+        const why = table
+          ? 'you are missing ingredients'
+          : 'you are missing ingredients, or this needs a crafting table within 4 blocks and there is none'
+        return `Cannot craft ${itemName}: ${why}.`
+      }
+
+      const count = Math.max(1, Math.min(64, num(args, 'count', 1)))
+      try {
+        await withTimeout(bot.craft(recipes[0]!, count, table ?? undefined), config.harness.actionTimeoutMs, 'crafting')
+        return `Crafted ${itemName} x${count}${table ? ' at the crafting table' : ''}.`
+      } catch (e) {
+        return `Crafting ${itemName} failed: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'equip',
+    description: 'Hold an item, or wear a piece of armour.',
+    properties: {
+      item: { type: 'string', description: 'Item name from your inventory.' },
+      destination: {
+        type: 'string',
+        enum: ['hand', 'head', 'torso', 'legs', 'feet', 'off-hand'],
+        description: 'Default hand.',
+      },
+    },
+    required: ['item'],
+    async run({ bot }, args) {
+      const item = findItem(bot, str(args, 'item'))
+      if (!item) return `You have no ${str(args, 'item')} in your inventory.`
+      const destination = str(args, 'destination', 'hand') as 'hand'
+      try {
+        await bot.equip(item, destination)
+        return `Equipped ${item.displayName} to ${destination}.`
+      } catch (e) {
+        return `Could not equip ${item.name}: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'use_block',
+    description:
+      'Right-click a block: open a door or chest, use a furnace, sleep in a bed. ' +
+      'Must be within about 4 blocks.',
+    properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
+    required: ['x', 'y', 'z'],
+    async run({ bot }, args) {
+      const block = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+      if (!block) return 'No block at those coordinates.'
+      try {
+        await bot.activateBlock(block)
+        return `Used ${block.name} at ${pos(block.position)}.`
+      } catch (e) {
+        return `Could not use ${block.name}: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'attack',
+    description: 'Attack the nearest entity of a given name, or whatever you are looking at.',
+    properties: {
+      name: { type: 'string', description: 'Entity name, for example zombie, cow, sheep.' },
+      swings: { type: 'number', description: 'How many times to hit it, default 3.' },
+    },
+    async run({ bot }, args) {
+      const name = str(args, 'name').toLowerCase()
+      const target = name
+        ? bot.nearestEntity((e) => (e.name ?? '').toLowerCase() === name)
+        : bot.nearestEntity((e) => e.id !== bot.entity.id)
+
+      if (!target) return name ? `No ${name} is nearby.` : 'Nothing is nearby to attack.'
+      const distance = target.position.distanceTo(bot.entity.position)
+      if (distance > 4) {
+        return `The ${target.name} is ${distance.toFixed(1)} blocks away, out of reach. Move closer first.`
+      }
+
+      const swings = Math.max(1, Math.min(10, num(args, 'swings', 3)))
+      for (let i = 0; i < swings; i++) {
+        await bot.lookAt(target.position.offset(0, 1, 0), true)
+        bot.attack(target)
+        await new Promise((r) => setTimeout(r, 600))
+        if (!bot.entities[target.id]) return `Killed the ${target.name} after ${i + 1} hit(s).`
+      }
+      return `Hit the ${target.name} ${swings} time(s); it is still alive.`
+    },
+  },
+
+  {
+    name: 'eat',
+    description: 'Eat a food item from your inventory to restore hunger.',
+    properties: { item: { type: 'string', description: 'Food name. Defaults to whatever food you carry.' } },
+    async run({ bot }, args) {
+      const wanted = str(args, 'item')
+      const food = wanted
+        ? findItem(bot, wanted)
+        : bot.inventory.items().find((i) => Boolean(bot.registry.foodsByName[i.name]))
+
+      if (!food) return wanted ? `You have no ${wanted}.` : 'You are carrying nothing edible.'
+      try {
+        await bot.equip(food, 'hand')
+        await withTimeout(bot.consume(), config.harness.actionTimeoutMs, 'eating')
+        return `Ate ${food.displayName}. Hunger is now ${bot.food}/20.`
+      } catch (e) {
+        return `Could not eat ${food.name}: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'drop',
+    description: 'Throw items out of your inventory onto the ground.',
+    properties: {
+      item: { type: 'string' },
+      count: { type: 'number', description: 'How many, default the whole stack.' },
+    },
+    required: ['item'],
+    async run({ bot }, args) {
+      const item = findItem(bot, str(args, 'item'))
+      if (!item) return `You have no ${str(args, 'item')}.`
+      const count = args.count === undefined ? item.count : Math.min(item.count, num(args, 'count', item.count))
+      try {
+        await bot.toss(item.type, null, count)
+        return `Dropped ${count} x ${item.displayName}.`
+      } catch (e) {
+        return `Could not drop ${item.name}: ${(e as Error).message}`
+      }
+    },
+  },
+
+  {
+    name: 'wait',
+    description:
+      'Do nothing while world time passes. Use this to let a furnace smelt, to wait out the night, ' +
+      'or to let items you broke fall and settle.',
+    properties: {
+      seconds: { type: 'number', description: 'In-game seconds to let pass, default 3, max 60.' },
+    },
+    async run(_ctx, args) {
+      const seconds = Math.max(1, Math.min(60, num(args, 'seconds', 3)))
+      // The loop turns this into ticks; nothing to do here but report intent.
+      return `Waited ${seconds} in-game second(s).`
+    },
+  },
+
+  {
+    name: 'chat',
+    description: 'Say something in chat. Any human watching the server sees it. Also good for thinking out loud.',
+    properties: { message: { type: 'string' } },
+    required: ['message'],
+    async run({ bot }, args) {
+      const message = str(args, 'message').slice(0, 250)
+      if (!message) return 'Nothing to say.'
+      bot.chat(message)
+      return `Said: "${message}"`
+    },
+  },
+
+  {
+    name: 'remember',
+    description:
+      'Write a durable note to your journal. Notes survive context compaction, so put anything here ' +
+      'you will still need in a hundred turns: base coordinates, where the ore was, what failed and why.',
+    properties: { note: { type: 'string' } },
+    required: ['note'],
+    async run({ remember }, args) {
+      const note = str(args, 'note').trim()
+      if (!note) return 'Nothing to remember.'
+      remember(note)
+      return `Noted: ${note}`
+    },
+  },
+
+  {
+    name: 'set_goal',
+    description:
+      'Replace your current stated objective. This is pinned to the top of every future turn, so keep ' +
+      'it concrete and achievable, for example "get 3 logs and craft a wooden pickaxe".',
+    properties: { goal: { type: 'string' } },
+    required: ['goal'],
+    async run({ setGoal }, args) {
+      const goal = str(args, 'goal').trim()
+      if (!goal) return 'No goal given.'
+      setGoal(goal)
+      return `Goal set: ${goal}`
+    },
+  },
+]
+
+export const ACTIONS_BY_NAME = new Map(ACTIONS.map((a) => [a.name, a]))
+
+/** The tool list handed to the model on every turn. */
+export function toolSchemas(): ToolSchema[] {
+  return ACTIONS.map((a) => ({
+    type: 'function' as const,
+    function: {
+      name: a.name,
+      description: a.description,
+      parameters: {
+        type: 'object' as const,
+        properties: a.properties,
+        required: a.required ?? [],
+        additionalProperties: false as const,
+      },
+    },
+  }))
+}
+
+/** Runs one model-chosen action, converting any throw into a readable result. */
+export async function runAction(
+  ctx: ActionContext,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const action = ACTIONS_BY_NAME.get(name)
+  if (!action) return `There is no action called "${name}".`
+
+  try {
+    return await withTimeout(action.run(ctx, args), config.harness.actionTimeoutMs + 5000, name)
+  } catch (e) {
+    clearControls(ctx.bot)
+    return `Action ${name} failed: ${(e as Error).message}`
+  }
+}

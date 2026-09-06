@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Harness that lets an LLM (Astra, via OpenRouter) play Minecraft turn by turn: freeze the world, look, decide, act, step time forward.",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "play": "tsx src/index.ts play",
     "observe": "tsx src/index.ts observe",
     "shot": "tsx src/index.ts shot",
@@ -15,14 +18,15 @@
     "build": "tsc"
   },
   "dependencies": {
+    "canvas": "^3.2.3",
     "dotenv": "^17.2.1",
-    "mineflayer": "^4.23.0",
     "minecraft-data": "^3.83.0",
+    "mineflayer": "^4.23.0",
+    "mineflayer-pathfinder": "^2.4.5",
     "playwright": "^1.50.0",
     "prismarine-viewer": "^1.33.0",
     "rcon-client": "^4.2.5",
-    "vec3": "^0.1.10",
-    "zod": "^3.24.1"
+    "vec3": "^0.1.10"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
