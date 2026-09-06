@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type CDPSession, type Page } from 'playwright'
 import { mineflayer as mineflayerViewer } from 'prismarine-viewer'
 import { config } from '../config.js'
 import { log, sleep } from '../util/log.js'
@@ -20,6 +20,7 @@ import type { Astra } from '../bot/connect.js'
 export class Eyes {
   private browser: Browser | null = null
   private page: Page | null = null
+  private cdp: CDPSession | null = null
   private started = false
 
   constructor(private readonly bot: Astra) {}
@@ -57,6 +58,12 @@ export class Eyes {
     await this.page.waitForSelector('canvas', { timeout: 60_000 })
     await sleep(4000)
 
+    // page.screenshot() runs a stabilisation pass first, part of which waits on
+    // document.fonts.ready. The viewer keeps its main thread busy building chunk
+    // meshes, so that wait never completes and every capture times out after 30s.
+    // A raw CDP capture skips the whole stabilisation step.
+    this.cdp = await this.page.context().newCDPSession(this.page)
+
     this.started = true
     log.info(`viewer rendering on http://127.0.0.1:${viewerPort} (${shotWidth}x${shotHeight})`)
   }
@@ -69,7 +76,20 @@ export class Eyes {
   async capture(settleMs = 600): Promise<Buffer> {
     if (!this.page) throw new Error('Eyes.open() has not been called')
     await sleep(settleMs)
-    return await this.page.screenshot({ type: 'png' })
+
+    if (this.cdp) {
+      try {
+        const { data } = (await this.cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: false,
+        })) as { data: string }
+        return Buffer.from(data, 'base64')
+      } catch (e) {
+        log.warn(`CDP capture failed (${(e as Error).message}), falling back to page.screenshot`)
+      }
+    }
+
+    return await this.page.screenshot({ type: 'png', timeout: 15_000 })
   }
 
   /** Captures and writes the frame into the run's shots folder. */
@@ -93,6 +113,7 @@ export class Eyes {
     }
     this.browser = null
     this.page = null
+    this.cdp = null
     this.started = false
   }
 }
