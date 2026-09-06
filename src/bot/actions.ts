@@ -81,6 +81,22 @@ function pos(p: { x: number; y: number; z: number }): string {
   return `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`
 }
 
+/** How many actions one `sequence` turn may contain. */
+const MAX_SEQUENCE = 3
+
+/**
+ * Whether a result reads as a failure, used to abandon the rest of a sequence.
+ *
+ * Actions report failure in prose rather than by throwing, deliberately, because
+ * a sentence teaches the model more than an exception. The cost is that deciding
+ * "did that work" means reading the sentence.
+ */
+function looksLikeFailure(result: string): boolean {
+  return /^(could not|cannot|failed|barely moved|no |there is no|you have no|nothing |your crosshair|found no|stopped after)/i.test(
+    result.trim(),
+  )
+}
+
 /** Every action is bounded: a stuck dig must not stall the whole run. */
 export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([
@@ -241,25 +257,41 @@ export const ACTIONS: Action[] = [
   {
     name: 'move',
     description:
-      'Walk in a direction relative to where you are facing, for roughly a number of blocks. ' +
-      'Stops early if you hit a wall. For anything further than a few blocks prefer go_to.',
+      'Walk, holding several keys at once the way a player does. Give one direction, or two for a ' +
+      'diagonal (forward + left). Set jump to hop while walking, which is how you get up a ' +
+      'one-block step or out of a hole; walking into a step without jumping just stops you.',
     properties: {
-      direction: { type: 'string', enum: ['forward', 'back', 'left', 'right'] },
+      direction: {
+        type: 'string',
+        enum: ['forward', 'back', 'left', 'right'],
+        description: 'Main direction, relative to where you are facing.',
+      },
+      also: {
+        type: 'string',
+        enum: ['forward', 'back', 'left', 'right'],
+        description: 'A second direction held at the same time, for a diagonal. Optional.',
+      },
       blocks: { type: 'number', description: 'Roughly how many blocks to travel, default 3, max 20.' },
-      sprint: { type: 'boolean', description: 'Sprint, which costs hunger. Default false.' },
+      sprint: { type: 'boolean', description: 'Sprint, which costs hunger. Held with the rest.' },
       jump: { type: 'boolean', description: 'Hold jump while moving, to climb a one-block step.' },
     },
     required: ['direction'],
     async run({ bot }, args) {
       const direction = str(args, 'direction', 'forward')
+      const also = str(args, 'also')
       const blocks = Math.max(0.5, Math.min(20, num(args, 'blocks', 3)))
       const start = bot.entity.position.clone()
 
       // Roughly 4.3 blocks/second walking, 5.6 sprinting, plus a little slack.
       const sprint = bool(args, 'sprint')
+      const jump = bool(args, 'jump')
       const budgetMs = Math.min((blocks / (sprint ? 5.6 : 4.3)) * 1000 + 600, config.harness.actionTimeoutMs)
 
-      setControls(bot, { [direction]: true, sprint, jump: bool(args, 'jump') })
+      // Every key is held together, which is what makes forward+jump climb a step
+      // rather than walk into it.
+      const held: Record<string, boolean> = { [direction]: true, sprint, jump }
+      if (also && also !== direction) held[also] = true
+      setControls(bot, held)
 
       const deadline = Date.now() + budgetMs
       while (Date.now() < deadline) {
@@ -268,10 +300,19 @@ export const ACTIONS: Action[] = [
       }
       clearControls(bot)
 
+      const how = [direction, also && also !== direction ? `+${also}` : '', jump ? ' jumping' : '', sprint ? ' sprinting' : '']
+        .filter(Boolean)
+        .join('')
       const travelled = bot.entity.position.distanceTo(start)
       const where = pos(bot.entity.position)
-      if (travelled < 0.4) return `Barely moved (${travelled.toFixed(1)} blocks) - something is blocking the way. Now at ${where}.`
-      return `Moved ${direction} ${travelled.toFixed(1)} blocks. Now at ${where}.`
+
+      if (travelled < 0.4) {
+        return (
+          `Barely moved (${travelled.toFixed(1)} blocks) going ${how} - something is blocking the way. ` +
+          `Now at ${where}.` + (jump ? '' : ' If it is a one-block step, try the same move with jump.')
+        )
+      }
+      return `Moved ${how} ${travelled.toFixed(1)} blocks. Now at ${where}.`
     },
   },
 
@@ -675,6 +716,62 @@ export const ACTIONS: Action[] = [
       if (!note) return 'Nothing to remember.'
       remember(note)
       return `Noted: ${note}`
+    },
+  },
+
+  {
+    name: 'sequence',
+    description:
+      'Do up to three actions in ONE turn, in order, stopping early if one fails. This is how you ' +
+      'avoid spending a turn on each half of an obvious pair: aim at a log and break it, or walk ' +
+      'forward and mine what is in front. Only worth it when you are confident about the whole ' +
+      'chain, because you see nothing in between; when you are unsure, take one action and look.',
+    properties: {
+      steps: {
+        type: 'array',
+        description: 'The actions to run in order, up to three.',
+        items: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', description: 'Action name, for example aim or mine_block.' },
+            args: { type: 'object', description: 'Arguments for that action.' },
+          },
+          required: ['action'],
+        },
+      },
+    },
+    required: ['steps'],
+    async run(ctx, args) {
+      const raw = Array.isArray(args.steps) ? args.steps : []
+      if (raw.length === 0) return 'No steps given.'
+
+      const steps = raw.slice(0, MAX_SEQUENCE)
+      const results: string[] = []
+
+      for (const [i, step] of steps.entries()) {
+        const entry = step as { action?: unknown; args?: unknown }
+        const name = typeof entry.action === 'string' ? entry.action : ''
+
+        // Nesting would let one turn become arbitrarily many actions, which is
+        // exactly the budget the turn structure is meant to impose.
+        if (name === 'sequence') {
+          results.push(`${i + 1}. sequence cannot contain another sequence`)
+          break
+        }
+
+        const stepArgs = (entry.args && typeof entry.args === 'object' ? entry.args : {}) as Record<string, unknown>
+        const result = await runAction(ctx, name, stepArgs)
+        results.push(`${i + 1}. ${name}: ${result}`)
+
+        if (looksLikeFailure(result)) {
+          results.push(`Stopped after step ${i + 1} because it did not work.`)
+          break
+        }
+      }
+
+      const dropped = raw.length - steps.length
+      if (dropped > 0) results.push(`(${dropped} extra step(s) ignored; the limit is ${MAX_SEQUENCE}.)`)
+      return results.join('\n')
     },
   },
 

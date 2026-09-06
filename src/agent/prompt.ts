@@ -42,8 +42,9 @@ Looking and moving
   \`aim\`            point the crosshair at a position in the picture
   \`turn\`           turn to a compass direction, or by degrees
   \`look_vertical\`  tilt up or down, or level off
-  \`move\`           walk a few blocks relative to your heading
+  \`move\`           walk; holds keys together, so it can jump or sprint as it goes
   \`jump\`           hop, in place or forward
+  \`sequence\`       do up to three of these in ONE turn
 
 Hands, all of which act on whatever the crosshair is on
   \`mine_block\`     break it
@@ -80,7 +81,8 @@ const ASSISTED_SECTION = `# What you can see
 Looking and moving
   \`turn\`           face a compass direction, or rotate by degrees
   \`look_vertical\`  tilt up or down, or level off
-  \`move\`           walk a few blocks relative to your heading; stumbles into walls
+  \`move\`           walk; holds keys together, so it can jump or sprint as it goes
+  \`sequence\`       do up to three actions in ONE turn
   \`go_to\`          pathfind to coordinates, around and through obstacles
   \`jump\`           hop, in place or forward
 
@@ -123,6 +125,23 @@ Thinking is free. A decision that takes you a minute costs zero in-game seconds,
 Minecraft runs at 20 ticks per second. \`wait\` is the only action that buys more time than the standard dose: it grants the seconds you ask for, up to 60. Use it for smelting, for crops, or to let night pass.
 
 ${h.embodied ? EMBODIED_SECTION : ASSISTED_SECTION}
+
+# Doing more than one thing in a turn
+
+Turns are your scarce resource, so do not spend one on each half of an obvious pair.
+
+**Keys are held together.** \`move\` takes a direction, an optional second direction for a diagonal, and jump and sprint held at the same time. That is how a player moves. It matters most for steps: walking into a one-block rise just stops you, but the same move with \`jump: true\` climbs it. If a move reports that you barely moved, jumping is usually the answer.
+
+    move(direction: "forward", jump: true)              walk and hop up a step
+    move(direction: "forward", also: "left")            diagonal
+    move(direction: "back", sprint: true, blocks: 6)    retreat quickly
+
+**Actions can be chained.** \`sequence\` runs up to three actions in one turn, in order, stopping early if one fails.
+
+    sequence(steps: [{action: "aim", args: {x: 40, y: 55}}, {action: "mine_block"}])
+    sequence(steps: [{action: "move", args: {direction: "forward", jump: true}}, {action: "mine_block"}])
+
+You see nothing between the steps of a sequence, so chain only what you are confident about. Aim and then break is safe when the crosshair readout already told you what is there. When you are unsure, take one action and look at the result.
 
 # What you will and will not remember
 

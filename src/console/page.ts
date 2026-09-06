@@ -191,8 +191,12 @@ export function consolePage(): string {
     </div>
 
     <div class="card">
-      <h2>Drive it yourself</h2>
-      <p class="hint">No model, no cost. Click the live view to aim, exactly the action Astra calls.</p>
+      <h2>Cockpit</h2>
+      <p class="hint">
+        The live view, close up. Give it a goal and watch it play, or take the controls
+        yourself: click to aim, hold W and Space together to jump a step. No cost until
+        you give it a goal.
+      </p>
       <div class="btnrow">
         <button class="primary" id="b-manual-start">Open cockpit</button>
         <button class="danger" id="b-manual-stop">Stop</button>
@@ -312,7 +316,7 @@ export function consolePage(): string {
       // shows anything but black, which takes a good ten seconds. Saying so
       // beats leaving a black rectangle with no explanation.
       $('live-hint').innerHTML = '<span id="warm">Warming up the renderer, this takes a few seconds. </span>' + (manual.running
-        ? 'You have the controls. <a href="http://127.0.0.1:' + STATE.ports.cockpit + '" target="_blank">Open the cockpit</a> to aim and act.'
+        ? 'Cockpit session live. <a href="http://127.0.0.1:' + STATE.ports.cockpit + '" target="_blank">Open it</a> to give it a goal or take the controls.'
         : 'Astra is playing. This is the same render the harness screenshots each turn.');
       // Drop the warm-up note once it has plausibly finished.
       setTimeout(() => { const w = $('warm'); if (w) w.remove(); }, 15000);

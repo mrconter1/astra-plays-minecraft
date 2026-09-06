@@ -11,6 +11,12 @@ import { renderObservation } from '../agent/prompt.js'
 import { ServerConsole } from '../world/rcon.js'
 import { TickControl } from '../world/tick.js'
 import { Hud } from '../world/hud.js'
+import { Eyes } from '../vision/screenshot.js'
+import { Memory } from '../agent/memory.js'
+import { OpenRouter } from '../agent/openrouter.js'
+import { runTurns } from '../agent/turns.js'
+import { Recorder } from '../record/recorder.js'
+import { newRunDir } from '../util/paths.js'
 import { hotModule } from '../util/hot.js'
 
 export interface ManualOptions {
@@ -88,6 +94,16 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
   let turn = 0
   let busy = false
 
+  /** Set while the model is playing, so the cockpit can show and stop it. */
+  let agent: {
+    runDir: string
+    goal: string
+    stop: boolean
+    turns: number
+    cost: number
+    ended: string | null
+  } | null = null
+
   function snapshot() {
     const obs = observe(bot, turn, [...chat])
     return {
@@ -104,6 +120,16 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
         required: a.required ?? [],
       })),
       mode: config.harness.embodied ? 'embodied' : 'assisted',
+      agent: agent
+        ? {
+            running: agent.ended === null,
+            goal: agent.goal,
+            turns: agent.turns,
+            cost: agent.cost,
+            ended: agent.ended,
+            runDir: agent.runDir.split(/[\/]/).pop(),
+          }
+        : null,
     }
   }
 
@@ -113,6 +139,9 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
     const { action, args } = (req.body ?? {}) as { action?: string; args?: Record<string, unknown> }
     if (!action) return res.status(400).json({ ok: false, error: 'no action given' })
     if (busy) return res.status(409).json({ ok: false, error: 'still running the last action' })
+    if (agent && agent.ended === null) {
+      return res.status(409).json({ ok: false, error: 'the model has the controls; stop it first' })
+    }
 
     busy = true
     io.emit('busy', true)
@@ -141,6 +170,86 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
       busy = false
       io.emit('busy', false)
     }
+  })
+
+  /**
+   * Hands the controls to the model.
+   *
+   * The loop runs against this session's own bot, viewer and HUD, so the live
+   * view keeps working and you watch it play in the same window you were just
+   * driving in. It runs until the model calls finish, the loop guard gives up,
+   * or you press stop.
+   */
+  app.post('/api/run', async (req, res) => {
+    const goal = String((req.body ?? {}).goal ?? '').trim()
+    if (!goal) return res.status(400).json({ ok: false, error: 'give it a goal' })
+    if (agent && agent.ended === null) return res.status(409).json({ ok: false, error: 'already running' })
+    if (busy) return res.status(409).json({ ok: false, error: 'an action is still running' })
+
+    const maxTurns = Number((req.body ?? {}).maxTurns ?? 0)
+    const runDir = newRunDir()
+
+    const llm = new OpenRouter()
+    const memory = new Memory(runDir, llm)
+    memory.setGoal(goal)
+
+    const recorder = new Recorder(runDir)
+    await recorder.snapshotWorld(console_)
+    recorder.start(bot)
+
+    // The cockpit's viewer is already serving the live view; a second one would
+    // just fail to bind.
+    const eyes = new Eyes(bot, { reuseViewer: true, port: viewerPort })
+    await eyes.open()
+
+    if (!frozen) {
+      frozen = true
+      await ticks.freeze()
+    }
+
+    agent = { runDir, goal, stop: false, turns: 0, cost: 0, ended: null }
+    io.emit('agent', { running: true, goal, turns: 0 })
+    log.info(`cockpit: model playing "${goal}"`)
+
+    // Deliberately not awaited: the browser gets its answer now and watches the
+    // turns arrive over the socket.
+    void runTurns(
+      { bot, eyes, ticks, hud, recorder, memory, llm, runDir, recentChat: () => [...chat] },
+      { maxTurns: Number.isFinite(maxTurns) && maxTurns > 0 ? maxTurns : 0, shouldStop: () => agent?.stop ?? false },
+      {
+        onTurn: (record) => {
+          if (!agent) return
+          agent.turns = record.turn
+          agent.cost += record.cost
+          turn = record.turn
+          io.emit('agent-turn', { ...record, state: snapshot() })
+        },
+        onEnd: (reason) => {
+          if (agent) agent.ended = reason
+          log.info(`cockpit: model stopped (${reason})`)
+          io.emit('agent', { running: false, ended: reason, state: snapshot() })
+        },
+      },
+    )
+      .catch((e) => {
+        const message = (e as Error).message
+        if (agent) agent.ended = `failed: ${message}`
+        log.error(`cockpit run failed: ${message}`)
+        io.emit('agent', { running: false, ended: `failed: ${message}`, state: snapshot() })
+      })
+      .finally(() => {
+        void eyes.close()
+        void recorder.stop(bot)
+      })
+
+    return res.json({ ok: true, runDir })
+  })
+
+  app.post('/api/stop', (_req, res) => {
+    if (!agent || agent.ended !== null) return res.json({ ok: true, running: false })
+    agent.stop = true
+    log.info('cockpit: stopping the model after this turn')
+    return res.json({ ok: true, stopping: true })
   })
 
   app.post('/api/freeze', async (req, res) => {

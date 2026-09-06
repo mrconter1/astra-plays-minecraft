@@ -67,15 +67,28 @@ npm run manual
 
 Then **http://127.0.0.1:3030**, or hit **Open cockpit** in the panel.
 
-A bot with no model attached: it costs nothing, never calls OpenRouter, and runs
-the same `runAction` the agent runs through the same freeze, act, step cycle.
-What you feel there is what Astra feels, which makes it the fastest way to
-understand why a run went the way it did.
+Two things in one window.
+
+**Give it a goal** and watch the model play, right there in the live view. It
+runs until it calls `finish` or you press Stop. Its reasoning for each turn
+appears beside the view as it goes.
+
+**Or take the controls.** With no goal running it costs nothing, never calls
+OpenRouter, and runs the same `runAction` the agent runs through the same
+freeze, act, step cycle. What you feel there is what Astra feels, which makes it
+the fastest way to understand why a run went the way it did.
+
+Only one of you can have the body at a time, so manual actions are refused while
+the model is playing, and Stop is the one button that never greys out.
 
 **Click anywhere in the view to aim there.** The click position becomes
 `aim(x%, y%)`, the same action Astra calls, so you are pointing at things exactly
-the way it does. `W`/`S` walk, `A`/`D` turn, `Space` jumps, `Q` mines, and there
-is a palette for every other action with its real arguments.
+the way it does.
+
+**Hold keys together.** `W`/`A`/`S`/`D` walk, and pressing several at once sends
+one combined move: `W`+`Space` is a jumping step, `W`+`A` a diagonal, `Shift`
+sprints. Arrow keys turn and tilt, `Q` mines, `E` uses. There is also a palette
+for every other action with its real arguments.
 
 The view itself is prismarine-viewer's live render at 20 Hz, not the still
 screenshots. That is the answer to "can I see the movement between states": there
@@ -257,6 +270,29 @@ the recorder existed have no snapshot and cannot be replayed in-game.
 `npm run play -- --resume runs/<timestamp>` picks a run back up: goal, notes and
 summary are restored, turn numbering continues.
 
+## Doing more than one thing in a turn
+
+Turns are the scarce resource, so the harness lets one turn do more than one
+thing, and the prompt says so explicitly with worked examples. A model will not
+discover this on its own.
+
+**Keys are held together.** `move` takes a direction, an optional second
+direction for a diagonal, and `jump` and `sprint` held at the same time, exactly
+as a player would. This matters most for steps: walking into a one-block rise
+just stops you, but the same move with `jump: true` climbs it. When a move
+reports barely moving, it now says so and suggests jumping.
+
+**Actions can be chained.** `sequence` runs up to three actions in one turn, in
+order, stopping early if one fails. Aiming and then breaking is the obvious pair:
+
+```
+sequence(steps: [{action: "aim", args: {x: 40, y: 55}}, {action: "mine_block"}])
+```
+
+Nothing is observed between the steps, so it is only worth chaining what you are
+confident about; sequences cannot nest, which would otherwise turn one turn into
+arbitrarily many actions.
+
 ## Knowing when to stop
 
 `tool_choice` is `required`, so every turn must produce an action. Without a way
@@ -358,6 +394,7 @@ src/
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction
   agent/prompt.ts       system prompt and per-turn request builder
+  agent/turns.ts        the turn loop, runnable against any live session
   record/recorder.ts    world snapshot, movement track, event log
   replay/timeline.ts    a recorded run, addressable by either clock
   replay/ghost.ts       re-enacts a run inside Minecraft

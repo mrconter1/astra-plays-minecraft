@@ -77,8 +77,15 @@ export function cockpitPage(): string {
   button.primary { background: var(--accent); border-color: var(--accent);
                    color: var(--accent-ink); font-weight: 650; }
 
-  .quick { display: flex; flex-wrap: wrap; gap: 6px; }
-  .quick button { padding: 5px 9px; font-size: 12.5px; }
+  .btnrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  textarea { width: 100%; resize: vertical; min-height: 46px; }
+  .keys { display: inline-flex; gap: 3px; margin-left: 6px; }
+  .keys span { font: 10.5px var(--mono); border: 1px solid var(--line); border-radius: 3px;
+               padding: 1px 5px; color: var(--muted); }
+  .keys span.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .thought { border-top: 1px solid var(--line); padding: 8px 0; }
+  .thought:first-child { border-top: 0; }
+  .thought .n { font: 11px var(--mono); color: var(--muted); }
 
   .args { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px;
           align-items: center; margin-top: 9px; }
@@ -115,6 +122,9 @@ export function cockpitPage(): string {
     <button id="b-back">Back</button>
     <button id="b-jump">Jump</button>
     <span class="grow"></span>
+    <span class="keys" id="keys">
+      <span data-k="w">W</span><span data-k="a">A</span><span data-k="s">S</span><span data-k="d">D</span><span data-k=" ">Space</span><span data-k="shift">Shift</span>
+    </span>
     <span class="status" id="status">connecting...</span>
     <label class="status"><input type="checkbox" id="frozen" checked style="width:auto"> frozen</label>
   </div>
@@ -125,9 +135,22 @@ export function cockpitPage(): string {
     <h2>Aiming</h2>
     <p class="hint">
       <b>Click anywhere in the view</b> to point the crosshair there. The click position
-      becomes <code>aim(x%, y%)</code>, which is the same action Astra calls.
-      <kbd>W</kbd><kbd>S</kbd> walk, <kbd>Space</kbd> jump, <kbd>Q</kbd> mine.
+      becomes <code>aim(x%, y%)</code>, which is the same action Astra calls.<br>
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk and <b>hold several together</b>:
+      <kbd>W</kbd>+<kbd>Space</kbd> is a jumping step, <kbd>W</kbd>+<kbd>A</kbd> a diagonal,
+      <kbd>Shift</kbd> sprints. Arrow keys turn and tilt. <kbd>Q</kbd> mines, <kbd>E</kbd> uses.
     </p>
+  </section>
+
+  <section>
+    <h2>Give it a goal</h2>
+    <textarea id="goal" rows="2" placeholder="find a tree and chop three logs out of it"></textarea>
+    <div class="btnrow">
+      <button class="primary" id="b-run">Run it</button>
+      <button class="danger" id="b-stop">Stop</button>
+    </div>
+    <p class="hint" id="agent-hint">The model plays here, in this view, until it finishes or you stop it.</p>
+    <div class="log" id="thoughts"></div>
   </section>
 
   <section>
@@ -136,10 +159,10 @@ export function cockpitPage(): string {
   </section>
 
   <section>
-    <h2>Any action</h2>
+    <h2>Do one thing yourself</h2>
     <select id="pick"></select>
     <div class="args" id="args"></div>
-    <div style="margin-top:10px"><button class="primary" id="b-run">Run action</button></div>
+    <div style="margin-top:10px"><button id="b-act">Run action</button></div>
   </section>
 
   <section>
@@ -183,7 +206,11 @@ export function cockpitPage(): string {
 
   function setBusy(b) {
     busy = b;
-    for (const el of document.querySelectorAll('button')) el.disabled = b;
+    for (const el of document.querySelectorAll('button')) {
+      // Stop is the one control that must never be disabled: it is how you take
+      // the body back from a model that is mid-turn.
+      if (el.id !== 'b-stop') el.disabled = b;
+    }
     $('aimlayer').classList.toggle('off', b);
     render();
   }
@@ -214,15 +241,67 @@ export function cockpitPage(): string {
   $('b-back').onclick = () => act('move', { direction: 'back', blocks: 2 });
   $('b-jump').onclick = () => act('jump', {});
 
+  // Keys are collected while held and sent as ONE combined move on release, so
+  // W+Space is a jumping step forward rather than a walk and then a hop. That is
+  // the same combining the model gets through the jump and also arguments on move;
+  // driving it by hand is the quickest way to feel why it matters.
+  const held = new Set();
+  let flushTimer = null;
+
+  const DIRECTION = { w: 'forward', s: 'back', a: 'left', d: 'right' };
+
+  function paintKeys() {
+    const el = $('keys');
+    if (!el) return;
+    for (const span of el.children) span.classList.toggle('on', held.has(span.dataset.k));
+  }
+
+  function flushKeys() {
+    flushTimer = null;
+
+    // An action already running would make act() drop this silently, and the
+    // keypress would just vanish. Hold the combination and try again shortly.
+    if (busy) {
+      flushTimer = setTimeout(flushKeys, 250);
+      return;
+    }
+
+    const dirs = [...held].filter((k) => DIRECTION[k]).map((k) => DIRECTION[k]);
+    const jump = held.has(' ');
+    const sprint = held.has('shift');
+    held.clear();
+    paintKeys();
+
+    if (dirs.length === 0) {
+      if (jump) act('jump', {});
+      return;
+    }
+    const args = { direction: dirs[0], blocks: 2 };
+    if (dirs[1]) args.also = dirs[1];
+    if (jump) args.jump = true;
+    if (sprint) args.sprint = true;
+    act('move', args);
+  }
+
   document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-    const k = e.key.toLowerCase();
-    if (k === 'w') act('move', { direction: 'forward', blocks: 2 });
-    else if (k === 's') act('move', { direction: 'back', blocks: 2 });
-    else if (k === 'a') act('turn', { degrees: 25 });
-    else if (k === 'd') act('turn', { degrees: -25 });
-    else if (k === 'q') act('mine_block', {});
-    else if (e.key === ' ') { e.preventDefault(); act('jump', {}); }
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    const k = e.key === ' ' ? ' ' : e.key.toLowerCase();
+
+    if (k === 'q') { act('mine_block', {}); return; }
+    if (k === 'e') { act('use_block', {}); return; }
+    if (k === 'arrowleft') { act('turn', { degrees: 25 }); return; }
+    if (k === 'arrowright') { act('turn', { degrees: -25 }); return; }
+    if (k === 'arrowup') { act('look_vertical', { direction: 'up', degrees: 20 }); return; }
+    if (k === 'arrowdown') { act('look_vertical', { direction: 'down', degrees: 20 }); return; }
+
+    if (!DIRECTION[k] && k !== ' ' && k !== 'shift') return;
+    e.preventDefault();
+    held.add(k);
+    paintKeys();
+
+    // A short window so keys pressed together arrive together, rather than one
+    // action firing per key.
+    if (!flushTimer) flushTimer = setTimeout(flushKeys, 220);
   });
 
   $('frozen').onchange = async (e) => {
@@ -262,7 +341,7 @@ export function cockpitPage(): string {
         }).join('');
   }
 
-  $('b-run').onclick = () => {
+  $('b-act').onclick = () => {
     const name = $('pick').value;
     const args = {};
     for (const el of $('args').querySelectorAll('[data-arg]')) {
@@ -303,6 +382,7 @@ export function cockpitPage(): string {
 
     $('frozen').checked = STATE.frozen;
     $('readout').textContent = STATE.readout;
+    renderAgent();
   }
 
   function addLog(action, args, result) {
@@ -316,6 +396,59 @@ export function cockpitPage(): string {
     box.prepend(div);
     while (box.children.length > 40) box.lastChild.remove();
   }
+
+  // ------------------------------------------------------------- the model
+
+  $('b-run').onclick = async () => {
+    const goal = $('goal').value.trim();
+    if (!goal) { $('goal').focus(); return; }
+    $('thoughts').innerHTML = '';
+    try {
+      const r = await fetch('/api/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal }),
+      });
+      const j = await r.json();
+      if (!j.ok) { $('agent-hint').textContent = j.error; return; }
+      $('agent-hint').textContent = 'Starting...';
+    } catch (e) { $('agent-hint').textContent = String(e); }
+  };
+
+  $('b-stop').onclick = async () => {
+    $('agent-hint').textContent = 'Stopping after this turn...';
+    await fetch('/api/stop', { method: 'POST' });
+  };
+
+  function renderAgent() {
+    const a = STATE && STATE.agent;
+    const running = Boolean(a && a.running);
+    $('b-run').disabled = running || busy;
+    $('b-stop').disabled = !running;
+    $('goal').disabled = running;
+    // Driving by hand while the model has the body would be two hands on one wheel.
+    $('b-act').disabled = running || busy;
+
+    if (!a) return;
+    $('agent-hint').textContent = running
+      ? 'Playing: ' + a.goal + '  (turn ' + a.turns + ', $' + (a.cost || 0).toFixed(3) + ')'
+      : 'Ended after ' + a.turns + ' turns, $' + (a.cost || 0).toFixed(3) + ' - ' + (a.ended || '');
+  }
+
+  function addThought(t) {
+    const box = $('thoughts');
+    const div = document.createElement('div');
+    div.className = 'thought';
+    div.innerHTML =
+      '<div class="n">turn ' + t.turn + '</div>' +
+      '<div>' + esc(t.thought || '(no reasoning)') + '</div>' +
+      '<div class="a">' + esc(t.action) + '(' + esc(JSON.stringify(t.args || {})) + ')</div>' +
+      '<div class="r' + (FAIL.test(t.result || '') ? ' bad' : '') + '">' + esc(t.result) + '</div>';
+    box.prepend(div);
+    while (box.children.length > 40) box.lastChild.remove();
+  }
+
+  socket.on('agent', (m) => { if (m.state) apply(m.state); renderAgent(); });
+  socket.on('agent-turn', (t) => { addThought(t); if (t.state) apply(t.state); renderAgent(); });
 
   socket.on('state', (s) => { if (!busy) apply(s); });
   socket.on('busy', (b) => { if (!b) setBusy(false); });

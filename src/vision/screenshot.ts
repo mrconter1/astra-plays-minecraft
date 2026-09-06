@@ -17,24 +17,44 @@ import type { Astra } from '../bot/connect.js'
  * `firstPerson: true` is what makes the camera follow the bot's yaw AND pitch,
  * so looking up and down actually changes the picture.
  */
+export interface EyesOptions {
+  /**
+   * Attach to a viewer someone else already started, rather than starting one.
+   *
+   * The cockpit runs its own viewer for the live view; a second one on the same
+   * port would simply fail, and on a different port would render the same world
+   * twice for no reason.
+   */
+  reuseViewer?: boolean
+  port?: number
+}
+
 export class Eyes {
   private browser: Browser | null = null
   private page: Page | null = null
   private cdp: CDPSession | null = null
   private started = false
 
-  constructor(private readonly bot: Astra) {}
+  constructor(
+    private readonly bot: Astra,
+    private readonly opts: EyesOptions = {},
+  ) {}
 
   async open(): Promise<void> {
     if (this.started) return
 
-    const { viewerPort, shotWidth, shotHeight } = config.harness
+    const { shotWidth, shotHeight } = config.harness
+    const viewerPort = this.opts.port ?? config.harness.viewerPort
 
-    mineflayerViewer(this.bot, {
-      port: viewerPort,
-      firstPerson: true,
-      viewDistance: 6,
-    })
+    if (this.opts.reuseViewer) {
+      log.info(`reusing the viewer already running on ${viewerPort}`)
+    } else {
+      mineflayerViewer(this.bot, {
+        port: viewerPort,
+        firstPerson: true,
+        viewDistance: 6,
+      })
+    }
 
     this.browser = await chromium.launch({
       headless: true,
@@ -106,10 +126,12 @@ export class Eyes {
     } catch {
       // Browser already gone.
     }
-    try {
-      ;(this.bot as unknown as { viewer?: { close?: () => void } }).viewer?.close?.()
-    } catch {
-      // Viewer server already stopped.
+    if (!this.opts.reuseViewer) {
+      try {
+        ;(this.bot as unknown as { viewer?: { close?: () => void } }).viewer?.close?.()
+      } catch {
+        // Viewer server already stopped.
+      }
     }
     this.browser = null
     this.page = null
