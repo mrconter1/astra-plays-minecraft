@@ -202,12 +202,32 @@ world keeps running while the model thinks: the nicest to watch, at the cost of
 the fairness the freeze buys, because the agent is then punished for thinking
 slowly.
 
-The honest limit: `prismarine-viewer` is a debug renderer. It sets the camera
-straight from each update with no interpolation, so it can only be as smooth as
-the update rate, around 20 a second. **For genuinely smooth watching, join with a
-real Minecraft client** - the vanilla client interpolates other players' motion
-and renders at your monitor's rate. The browser view is for convenience, not
-fidelity.
+**The honest limit, and the fix.** `prismarine-viewer` tweens the camera's
+*position* between updates but sets its *rotation* directly:
+
+```js
+new TWEEN.Tween(this.camera.position).to({ x, y, z }, 50).start()  // smoothed
+this.camera.rotation.set(pitch, yaw, 0, 'ZYX')                     // snaps
+```
+
+So looking around in the browser will always step, however many updates we send.
+Issue #35 asked for camera interpolation and PR #146 delivered it for position
+only; 1.33.0 is the newest release, so there is no upgrade that fixes it, and the
+bundle exposes no global to patch at runtime.
+
+**So watch it through a real Minecraft client instead**, which costs nothing and
+looks perfect:
+
+1. Join `localhost` with a 1.21.4 client, any username except `Astra`
+2. Put your username into the cockpit's **Watch it properly** box
+
+That runs `/spectate` for you over RCON, which is a vanilla command and needs no
+operator rights because the console already runs at permission level 4. You get a
+true first-person view through Astra's eyes, interpolated by the vanilla client
+and drawn at your monitor's rate. Press shift in game to detach and fly free.
+
+The browser view remains what it is: convenient, clickable, and good enough to
+see what is happening. It is not the pretty one.
 
 ## Two clocks
 
@@ -416,6 +436,7 @@ src/
   bot/actions.ts    the tools and their mineflayer implementations
   bot/camera.ts     screen position to camera rotation, and back
   bot/look.ts       sweeping the head instead of snapping it
+  world/spectate.ts putting a real client behind Astra's eyes
   vision/screenshot.ts  prismarine-viewer + headless Chromium
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction

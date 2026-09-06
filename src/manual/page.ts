@@ -154,6 +154,18 @@ export function cockpitPage(): string {
   </section>
 
   <section>
+    <h2>Watch it properly</h2>
+    <p class="hint">
+      This browser view snaps when the camera turns; that is the renderer, not the bot.
+      For a truly smooth view, join <code>localhost</code> with a real 1.21.4 client,
+      then put your name in here to see through Astra's own eyes.
+    </p>
+    <input id="specname" placeholder="your Minecraft username">
+    <div class="btnrow"><button id="b-spectate">Watch through its eyes</button></div>
+    <p class="hint" id="spec-hint"></p>
+  </section>
+
+  <section>
     <h2>Crosshair</h2>
     <pre class="readout" id="cross">-</pre>
   </section>
@@ -446,6 +458,24 @@ export function cockpitPage(): string {
     box.prepend(div);
     while (box.children.length > 40) box.lastChild.remove();
   }
+
+  $('b-spectate').onclick = async () => {
+    const player = $('specname').value.trim();
+    $('spec-hint').textContent = 'Attaching...';
+    try {
+      const r = await fetch('/api/spectate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ player }),
+      });
+      const j = await r.json();
+      $('spec-hint').textContent = j.message;
+      if (j.ok) localStorage.setItem('astra-spectator', player);
+    } catch (e) { $('spec-hint').textContent = String(e); }
+  };
+  try {
+    const saved = localStorage.getItem('astra-spectator');
+    if (saved) $('specname').value = saved;
+  } catch (e) { /* private window */ }
 
   socket.on('agent', (m) => { if (m.state) apply(m.state); renderAgent(); });
   socket.on('agent-turn', (t) => { addThought(t); if (t.state) apply(t.state); renderAgent(); });

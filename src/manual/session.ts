@@ -11,6 +11,7 @@ import { renderObservation } from '../agent/prompt.js'
 import { ServerConsole } from '../world/rcon.js'
 import { TickControl } from '../world/tick.js'
 import { Hud } from '../world/hud.js'
+import { spectateBot } from '../world/spectate.js'
 import { Eyes } from '../vision/screenshot.js'
 import { Memory } from '../agent/memory.js'
 import { OpenRouter } from '../agent/openrouter.js'
@@ -250,6 +251,12 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
     agent.stop = true
     log.info('cockpit: stopping the model after this turn')
     return res.json({ ok: true, stopping: true })
+  })
+
+  app.post('/api/spectate', async (req, res) => {
+    const player = String((req.body ?? {}).player ?? '').trim()
+    const out = await spectateBot(console_, player, bot.username)
+    return res.status(out.ok ? 200 : 400).json(out)
   })
 
   app.post('/api/freeze', async (req, res) => {
