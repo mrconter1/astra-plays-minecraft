@@ -9,6 +9,7 @@
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",
+    "console": "tsx src/index.ts console",
     "play": "tsx src/index.ts play",
     "observe": "tsx src/index.ts observe",
     "shot": "tsx src/index.ts shot",

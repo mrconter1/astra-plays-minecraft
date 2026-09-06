@@ -39,7 +39,26 @@ npm run server:install -- -AcceptEula    # JRE if needed, Mojang jar, server.pro
 cp .env.example .env                     # then put your OpenRouter key in it
 ```
 
-Then, in two terminals:
+## The control panel
+
+One command, and everything else is a button.
+
+```powershell
+npm run console
+```
+
+Then open **http://127.0.0.1:3020**.
+
+From there you can start and stop the Minecraft server, generate a new world
+(with a seed if you want one), give Astra a goal and launch a run, watch its
+output stream live, browse every past run with its notes and turns, and open any
+of the three replays. It binds to loopback only, because it starts processes and
+retires worlds.
+
+Everything it started dies with it, deliberately. Ctrl-C the panel and the
+Minecraft server, the run and any replay servers all stop too.
+
+## Or from the terminal
 
 ```powershell
 npm run server:start        # leave running
@@ -246,6 +265,7 @@ teacher than a stack trace.
 ```
 src/
   index.ts          CLI
+  console/          the control panel: processes, runs, worlds, page
   loop.ts           the turn loop
   config.ts         .env into one typed object
   world/rcon.ts     RCON connection

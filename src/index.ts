@@ -17,7 +17,10 @@ const USAGE = `astra-plays-minecraft
   npm run replay:game -- --run runs/... --clock real --speed 2
   npm run replay:web                 orbit replay in a browser, no client needed
 
-The server must already be running (npm run server:start).`
+  npm run console                    control panel at http://127.0.0.1:3020
+
+The server must already be running (npm run server:start), except for the
+control panel, which can start it for you.`
 
 function flag(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(`--${name}`)
@@ -87,6 +90,16 @@ async function main(): Promise<void> {
       await new Promise<void>((resolve) => {
         process.once('SIGINT', resolve)
         process.once('SIGTERM', resolve)
+      })
+      break
+    }
+
+    case 'console': {
+      const { serveConsole } = await import('./console/server.js')
+      await serveConsole({ port: Number(flag(argv, 'port') ?? 3020) })
+      await new Promise<void>(() => {
+        // serveConsole installs its own signal handlers so it can stop whatever
+        // it started; this just keeps the process alive until then.
       })
       break
     }
