@@ -1,7 +1,7 @@
 import pathfinderPkg from 'mineflayer-pathfinder'
 import { Vec3 } from 'vec3'
 import { config } from '../config.js'
-import { aimFromScreen } from './camera.js'
+import { aimFromScreen, REACH } from './camera.js'
 import type { Astra } from './connect.js'
 
 const { pathfinder, Movements, goals } = pathfinderPkg
@@ -169,7 +169,7 @@ export const ACTIONS: Action[] = [
       const distance = hit.position.offset(0.5, 0.5, 0.5).distanceTo(bot.entity.position)
       return (
         `Aimed at ${Math.round(x)}%, ${Math.round(y)}%. Crosshair is now on ${hit.name} ` +
-        `${distance.toFixed(1)} blocks away${distance <= 4.5 ? ', in reach.' : ', too far to touch; get closer.'}`
+        `${distance.toFixed(1)} blocks away${distance <= REACH ? ', in reach.' : ', too far to touch; get closer.'}`
       )
     },
   },
@@ -563,7 +563,7 @@ export const ACTIONS: Action[] = [
       // Embodied: you swing at what is in front of you. Picking the nearest
       // creeper anywhere in a 32-block radius is aimbot, not combat.
       const target = config.harness.embodied
-        ? bot.nearestEntity((e) => e.id !== bot.entity.id && inFrontOf(bot, e.position, 4.5))
+        ? bot.nearestEntity((e) => e.id !== bot.entity.id && inFrontOf(bot, e.position, REACH))
         : name
           ? bot.nearestEntity((e) => (e.name ?? '').toLowerCase() === name)
           : bot.nearestEntity((e) => e.id !== bot.entity.id)

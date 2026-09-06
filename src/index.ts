@@ -18,6 +18,7 @@ const USAGE = `astra-plays-minecraft
   npm run replay:web                 orbit replay in a browser, no client needed
 
   npm run console                    control panel at http://127.0.0.1:3020
+  npm run manual                     drive the bot yourself, no model, no cost
 
 The server must already be running (npm run server:start), except for the
 control panel, which can start it for you.`
@@ -90,6 +91,19 @@ async function main(): Promise<void> {
       await new Promise<void>((resolve) => {
         process.once('SIGINT', resolve)
         process.once('SIGTERM', resolve)
+      })
+      break
+    }
+
+    case 'manual': {
+      const { serveManual } = await import('./manual/session.js')
+      await serveManual({
+        port: Number(flag(argv, 'port') ?? 3030),
+        viewerPort: Number(flag(argv, 'viewer') ?? 3007),
+        live: argv.includes('--live'),
+      })
+      await new Promise<void>(() => {
+        // serveManual installs its own signal handlers for cleanup.
       })
       break
     }

@@ -15,6 +15,15 @@ import { config } from '../config.js'
 
 export const VERTICAL_FOV_DEG = 75
 
+/**
+ * How far a survival player can touch a block, in blocks.
+ *
+ * Lives here as one constant because it was previously written three times with
+ * two different values, so the crosshair readout could say "TOO FAR" about a
+ * block the mine action was perfectly happy to break.
+ */
+export const REACH = 4.5
+
 export interface Basis {
   forward: [number, number, number]
   right: [number, number, number]

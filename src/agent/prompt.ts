@@ -1,4 +1,5 @@
 import { config } from '../config.js'
+import { REACH } from '../bot/camera.js'
 import type { Observation } from '../bot/observe.js'
 import type { Memory } from './memory.js'
 import type { ContentPart, Message } from './openrouter.js'
@@ -180,7 +181,7 @@ export function renderObservation(obs: Observation): string {
   lines.push(`Standing on: ${obs.standingOn}`)
   lines.push(
     obs.lookingAt
-      ? `Crosshair is on: ${obs.lookingAt.name} at ${obs.lookingAt.position.x}, ${obs.lookingAt.position.y}, ${obs.lookingAt.position.z} (${obs.lookingAt.distance} blocks away${obs.lookingAt.distance <= 4 ? ', in reach' : ', TOO FAR to mine'})`
+      ? `Crosshair is on: ${obs.lookingAt.name} at ${obs.lookingAt.position.x}, ${obs.lookingAt.position.y}, ${obs.lookingAt.position.z} (${obs.lookingAt.distance} blocks away${obs.lookingAt.distance <= REACH ? ', in reach' : ', TOO FAR to mine'})`
       : 'Crosshair is on: nothing within 6 blocks',
   )
   lines.push(`Holding: ${obs.heldItem ?? 'nothing'}`)
