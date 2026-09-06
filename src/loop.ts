@@ -100,7 +100,9 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       })
 
       const call = completion.toolCalls[0]
-      const thought = completion.text.trim()
+      // Reasoning models answer with content:null and put everything in the
+      // reasoning field, so take whichever the model actually filled in.
+      const thought = (completion.text.trim() || completion.reasoning.trim()).slice(0, 4000)
 
       if (!call) {
         // The model answered without choosing an action. Record it and move on

@@ -34,10 +34,38 @@ export interface Usage {
 
 export interface Completion {
   text: string
+  /**
+   * Separate reasoning trace, for models that return one. Reasoning models often
+   * answer with `content: null` and put everything here, so a harness that only
+   * reads `text` records a blank thought on every turn.
+   */
+  reasoning: string
   toolCalls: ToolCall[]
   usage: Usage
   model: string
   finishReason: string
+}
+
+/**
+ * Pulls the reasoning trace out of a message, whichever shape the provider used.
+ * OpenRouter normalises most models to a `reasoning` string, but some return
+ * structured `reasoning_details` blocks instead, and summary-only models return
+ * neither.
+ */
+function extractReasoning(message: any): string {
+  if (typeof message?.reasoning === 'string' && message.reasoning.trim()) {
+    return message.reasoning.trim()
+  }
+
+  const details = message?.reasoning_details
+  if (Array.isArray(details)) {
+    const parts = details
+      .map((d: any) => (typeof d?.text === 'string' ? d.text : typeof d?.summary === 'string' ? d.summary : ''))
+      .filter(Boolean)
+    if (parts.length) return parts.join('\n').trim()
+  }
+
+  return ''
 }
 
 export class OpenRouter {
@@ -89,6 +117,7 @@ export class OpenRouter {
 
     return {
       text: typeof choice.message?.content === 'string' ? choice.message.content : '',
+      reasoning: extractReasoning(choice.message),
       toolCalls: choice.message?.tool_calls ?? [],
       usage,
       model: raw.model ?? model,
