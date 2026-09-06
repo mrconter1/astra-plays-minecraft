@@ -317,11 +317,18 @@ export const ACTIONS: Action[] = [
         return `Failed to break ${target.name} at ${pos(target.position)}: ${(e as Error).message}`
       }
 
+      // The drop takes a moment to fly to the player, so counting the instant the
+      // block breaks always reports "not collected" even when it is about to be.
+      // Give it time to land before judging.
+      await new Promise((r) => setTimeout(r, 900))
+
       const after = bot.inventory.items().reduce((n, i) => n + i.count, 0)
       const picked = after - before
       return (
         `Broke ${target.name} at ${pos(target.position)}.` +
-        (picked > 0 ? ` Picked up ${picked} item(s).` : ' The drop has not been collected yet; walk over it.')
+        (picked > 0
+          ? ` Picked up ${picked} item(s).`
+          : ' The drop is on the ground nearby; walk over it to collect it.')
       )
     },
   },
