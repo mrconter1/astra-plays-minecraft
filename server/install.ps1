@@ -30,12 +30,53 @@ Write-Host "== astra-plays-minecraft server install ==" -ForegroundColor Cyan
 Write-Host "target dir : $here"
 Write-Host "version    : $Version"
 
-# ---------------------------------------------------------------- Java runtime
-function Get-JavaMajor([string]$exe) {
+# ------------------------------------------------------------------- downloads
+# Invoke-WebRequest resolves piston-data.mojang.com to an IPv6 address that does
+# not route here, and then fails outright rather than falling back to the A
+# record. curl.exe with the address pinned is the reliable path, so try the
+# normal request first and fall back to that.
+function Get-File([string]$url, [string]$outFile) {
   try {
-    $out = & $exe -version 2>&1 | Out-String
-    if ($out -match '"(\d+)') { return [int]$Matches[1] }
+    Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing
+    return
+  } catch {
+    Write-Host "             direct request failed ($($_.Exception.Message.Trim())), retrying over IPv4" -ForegroundColor Yellow
+  }
+
+  $host_ = ([uri]$url).Host
+  $ipv4 = @()
+  try {
+    $ipv4 = @(Resolve-DnsName $host_ -Type A -ErrorAction Stop | Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress })
   } catch { }
+
+  $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+  if (-not $curl) { throw "Could not download $url and curl.exe is not available." }
+
+  # Not $args: that is an automatic variable inside a function.
+  $curlArgs = @('-4', '-L', '--fail', '--silent', '--show-error', '--retry', '2', '-o', $outFile)
+  foreach ($ip in $ipv4) { $curlArgs += @('--resolve', "${host_}:443:$ip") }
+  $curlArgs += $url
+
+  & $curl.Source @curlArgs
+  if ($LASTEXITCODE -ne 0) { throw "Download of $url failed (curl exit $LASTEXITCODE)." }
+}
+
+# ---------------------------------------------------------------- Java runtime
+# NB: `& java -version 2>&1` is deliberately avoided. Java prints its version to
+# stderr, and in Windows PowerShell 5.1 redirecting a native command's stderr
+# wraps each line in an ErrorRecord, which under $ErrorActionPreference = 'Stop'
+# throws. That made this check fail silently and re-download the JRE every run.
+function Get-JavaMajor([string]$exe) {
+  $errFile = Join-Path $env:TEMP ('javaver-' + [guid]::NewGuid().ToString('N') + '.txt')
+  try {
+    Start-Process -FilePath $exe -ArgumentList '-version' -NoNewWindow -Wait `
+      -RedirectStandardError $errFile -RedirectStandardOutput ($errFile + '.out') | Out-Null
+    $out = (Get-Content $errFile -Raw -ErrorAction SilentlyContinue)
+    if ($out -match '"(\d+)') { return [int]$Matches[1] }
+  } catch {
+  } finally {
+    Remove-Item $errFile, ($errFile + '.out') -Force -ErrorAction SilentlyContinue
+  }
   return 0
 }
 
@@ -56,7 +97,7 @@ if (-not $javaExe) {
   Write-Host "java       : not found, downloading Temurin 21 JRE..." -ForegroundColor Yellow
   $api = 'https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse'
   $zip = Join-Path $env:TEMP 'temurin21-jre.zip'
-  Invoke-WebRequest -Uri $api -OutFile $zip -UseBasicParsing
+  Get-File $api $zip
   $tmp = Join-Path $env:TEMP ('jre-' + [guid]::NewGuid().ToString('N'))
   Expand-Archive -Path $zip -DestinationPath $tmp -Force
   $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
@@ -81,7 +122,7 @@ if (Test-Path $jar) {
   $meta = Invoke-RestMethod $entry.url -UseBasicParsing
   if (-not $meta.downloads.server) { throw "Version '$Version' publishes no server jar." }
   Write-Host "jar        : downloading $([math]::Round($meta.downloads.server.size/1MB,1)) MB..."
-  Invoke-WebRequest -Uri $meta.downloads.server.url -OutFile $jar -UseBasicParsing
+  Get-File $meta.downloads.server.url $jar
 
   $sha = (Get-FileHash $jar -Algorithm SHA1).Hash.ToLower()
   if ($sha -ne $meta.downloads.server.sha1) { throw "SHA1 mismatch on the downloaded jar. Delete it and retry." }
