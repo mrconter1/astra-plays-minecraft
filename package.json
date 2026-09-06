@@ -13,8 +13,8 @@
     "observe": "tsx src/index.ts observe",
     "shot": "tsx src/index.ts shot",
     "replay": "node scripts/replay.mjs",
-    "server:install": "pwsh -NoProfile -File server/install.ps1",
-    "server:start": "pwsh -NoProfile -File server/start.ps1",
+    "server:install": "powershell -NoProfile -ExecutionPolicy Bypass -File server/install.ps1",
+    "server:start": "powershell -NoProfile -ExecutionPolicy Bypass -File server/start.ps1",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
   },

@@ -8,6 +8,10 @@ npm run server:install -- -AcceptEula   # downloads a JRE + the Mojang jar, writ
 npm run server:start                    # leave this window open
 ```
 
+The scripts run under `powershell.exe` (Windows PowerShell 5.1), not `pwsh`,
+because PowerShell 7 is not installed everywhere and `pwsh` is simply missing
+when it is not.
+
 `install.ps1` resolves the jar through Mojang's official version manifest and
 checks its SHA1, so the version in `.env` (`MC_VERSION`) is the only thing you
 change to move versions. It installs a Temurin 21 JRE into `server/jre` only if
