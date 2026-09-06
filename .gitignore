@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.env
+*.log
+
+# Runtime output: screenshots, journals, transcripts
+runs/
+
+# Downloaded server + world
+server/jre/
+server/*.jar
+server/world*/
+server/logs/
+server/libraries/
+server/versions/
+server/cache/
+server/crash-reports/
+server/eula.txt
+server/usercache.json
+server/banned-*.json
+server/whitelist.json
+server/session.lock
