@@ -53,7 +53,21 @@ npm run observe    # prints one text observation and exits
 npm run shot       # renders one screenshot into runs/ and exits
 ```
 
-## Watching it back
+## Watching
+
+Four ways, in increasing order of how much it feels like Minecraft.
+
+### 1. Over its shoulder, live
+
+Join `localhost` with your own 1.21.4 client while a run is going and Astra's
+reasoning floats above its head, updating each turn, with turn / action / running
+cost on your action bar. It is a vanilla `text_display` entity, so this needs no
+client mod. Use any username other than `Astra`.
+
+Because `/tick freeze` exempts players, you can fly around the frozen world while
+the model is still thinking.
+
+### 2. The slideshow
 
 ```powershell
 npm run replay                        # newest run
@@ -61,15 +75,61 @@ npm run replay -- runs/2026-09-06...  # a specific one
 npm run replay -- --inline            # embed the frames, one portable file
 ```
 
-This writes `replay.html` into the run folder: every frame Astra saw, scrubbable,
-next to what it was thinking, the action it chose, and what came back. Arrow keys
-step, space plays. The strip under the vitals is health per turn with failed
-actions in orange, so a run's shape - a long safe stretch, then a cliff - is
-visible at a glance, and clicking it jumps there.
+Writes `replay.html` into the run folder: every frame Astra saw, scrubbable, next
+to what it was thinking, the action it chose, and what came back. Arrow keys step,
+space plays. The strip under the vitals is health per turn with failed actions in
+orange, so a run's shape - a long safe stretch, then a cliff - is visible at a
+glance, and clicking it jumps there.
 
 Frames are referenced from `shots/` rather than embedded, because a 400-turn run
 inlines to several hundred megabytes. Keep the HTML next to its `shots/` folder,
 or pass `--inline` for a single file you can send someone.
+
+### 3. Back inside Minecraft, with a ghost
+
+```powershell
+npm run server:replay -- -Run runs/2026-09-06T13-43-40   # terminal A
+npm run replay:game -- --run runs/2026-09-06T13-43-40    # terminal B
+```
+
+Stands up a **second** server on port 25566 holding the run's starting world, so
+the replay never touches the world Astra is playing in and both can run at once.
+Join `localhost:25566` and you spawn as a spectator: fly freely, pass through
+blocks, orbit the ghost as it re-enacts the run with its thoughts overhead.
+
+Control it from chat:
+
+| | |
+|---|---|
+| `!play` / `!pause` | transport |
+| `!speed 4` | 0.1x to 32x |
+| `!goto 12` | jump to a turn |
+| `!restart` | back to the beginning |
+| `!clock game` / `!clock real` | which duration to play |
+| `!where` | current turn and position in the timeline |
+
+`-Rebuild` resets the replay world back to the snapshot.
+
+### 4. In a browser, no client at all
+
+```powershell
+npm run replay:web -- --run runs/2026-09-06T13-43-40
+```
+
+Reads the world straight out of the run's own snapshot, so it needs no server
+running. Drag to orbit, scroll to zoom, and switch the camera to first person to
+ride behind Astra's own eyes. Same transport as the in-game replay, plus clickable
+turn markers and a live caption.
+
+## Two clocks
+
+A run has two honest durations, and both replays let you pick.
+
+- **Real** time is what a watcher would have sat through, thinking pauses and all.
+- **Game** time skips those pauses and plays the actions back to back.
+
+A five-turn run is 27 seconds of game time out of 89 real. Game time is the
+default, because several minutes of a motionless bot is not a replay.
 
 ## Configuration
 
@@ -83,6 +143,8 @@ All of it in `.env`, see `.env.example`. The ones that matter:
 | `TICK_MODE` | `think` (freeze across observation and the model call only) or `strict` (never unfreeze). |
 | `CONTEXT_TURNS` | Turns kept verbatim before compaction takes over. |
 | `COMPACT_EVERY` | How many turns accumulate before the older ones are folded into the summary. |
+| `NOTES_CAP` | How many `remember` notes are kept. Quoted to Astra in its prompt. |
+| `COMPACT_TARGET_WORDS` | Word budget the compactor is asked to hit. Also quoted to Astra. |
 | `MC_VERSION` | Pinned to 1.21.4 for a reason, see below. |
 
 ## What a run leaves behind
@@ -97,8 +159,17 @@ summary.md                the current compacted narrative
 notes.md                  what Astra chose to remember
 state.json                goal, summary, compaction point
 usage.json                tokens and real credit cost for the run
-replay.html               built on demand, see below
+replay.html               built on demand, see Watching
+
+world-start/              the world BEFORE the bot touched it
+track.jsonl               where the body was, up to 20 Hz
+events.jsonl              block changes, and one record per turn
 ```
+
+The last three are what make a run replayable rather than merely readable.
+`world-start/` is the one that cannot be reconstructed afterwards: by the time a
+run ends, the live world already has the tree chopped down. Runs recorded before
+the recorder existed have no snapshot and cannot be replayed in-game.
 
 `npm run play -- --resume runs/<timestamp>` picks a run back up: goal, notes and
 summary are restored, turn numbering continues.
@@ -117,6 +188,24 @@ summary are restored, turn numbering continues.
 Each turn builds its request from scratch rather than appending to one growing
 conversation. Cost therefore stays roughly flat however long the run gets, and only
 the current and previous screenshots are ever paid for.
+
+## What Astra is told about its own harness
+
+The system prompt is generated from config rather than written out, so its
+numbers cannot drift from what the code does. It tells Astra:
+
+- that thinking is free but turns are not, and each one advances the world by
+  only `TICKS_PER_STEP` ticks
+- that Minecraft runs at 20 ticks per second, and `wait` is the only action that
+  buys more than the standard dose
+- every action it has, grouped by what it is for, and the 4-block reach limit
+- that `CONTEXT_TURNS` turns stay verbatim, that compaction fires once
+  `COMPACT_EVERY` turns have piled up, and that it compresses to roughly
+  `COMPACT_TARGET_WORDS` words
+- that notes are the only thing compaction cannot eat, and what to write down
+
+That last point changed behaviour immediately: on the very next run Astra wrote
+its starting coordinates to a note on turn 3, unprompted.
 
 ## Actions
 
@@ -152,12 +241,6 @@ teacher than a stack trace.
 - **The server is `online-mode=false`** so the bot can join without a Mojang
   account. Keep it on localhost and do not port-forward it.
 
-## Watching it play
-
-Join `localhost` with your own Minecraft 1.21.4 client and spectate. Use any
-username other than `Astra`. It can talk to you: `chat` is one of its actions, and
-anything you say in chat comes back in its next observation.
-
 ## Layout
 
 ```
@@ -174,8 +257,13 @@ src/
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction
   agent/prompt.ts       system prompt and per-turn request builder
+  record/recorder.ts    world snapshot, movement track, event log
+  replay/timeline.ts    a recorded run, addressable by either clock
+  replay/ghost.ts       re-enacts a run inside Minecraft
+  replay/web.ts         re-enacts a run in a browser
+  world/hud.ts          the caption above the head
 scripts/
   setup.mjs         the install steps npm install cannot do here
-  replay.mjs        builds the replay page from a run directory
-server/             install.ps1, start.ps1, and why the settings are what they are
+  replay.mjs        builds the slideshow page from a run directory
+server/             install.ps1, start.ps1, replay.ps1, and why the settings are what they are
 ```
