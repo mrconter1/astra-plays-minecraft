@@ -13,6 +13,7 @@ import { Hud } from './world/hud.js'
 import { Memory } from './agent/memory.js'
 import { OpenRouter } from './agent/openrouter.js'
 import { buildMessages, describeSetup } from './agent/prompt.js'
+import { describeGuard, LoopGuard } from './agent/loop-guard.js'
 import { Recorder } from './record/recorder.js'
 
 export interface PlayOptions {
@@ -36,6 +37,7 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
   const runDir = opts.resume ?? newRunDir()
   log.info(`run directory: ${runDir}`)
   log.info(describeSetup())
+  log.info(describeGuard())
 
   const llm = new OpenRouter()
   const memory = new Memory(runDir, llm)
@@ -73,10 +75,18 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
   const hud = new Hud(console_)
   await hud.attach(bot.username, 'waking up...')
 
+  const guard = new LoopGuard()
+  let finishedBecause: string | null = null
+  /** Carried into the next turn's observation when the guard has something to say. */
+  let nudge: string | null = null
+
   const ctx: ActionContext = {
     bot,
     remember: (note) => memory.remember(note),
     setGoal: (goal) => memory.setGoal(goal),
+    finish: (reason) => {
+      finishedBecause = reason
+    },
   }
 
   let stopping = false
@@ -102,7 +112,8 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       // ---- look ------------------------------------------------------------
       const tThinkStart = recorder.mark()
       const { png } = await eyes.captureTo(runDir, turn)
-      const obs = observe(bot, turn, [...recentChat])
+      const obs = observe(bot, turn, nudge ? [...recentChat, `*** ${nudge} ***`] : [...recentChat])
+      nudge = null
 
       // ---- think -----------------------------------------------------------
       const messages = buildMessages(memory, obs, { current: png, previous: previousShot })
@@ -169,6 +180,16 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
 
       log.step(turn, `<- ${result}  [$${llm.totals.cost.toFixed(4)} total]`)
 
+      const verdict = guard.check(call.function.name, args)
+      if (verdict.warning) {
+        nudge = verdict.warning
+        log.warn(`turn ${turn}: repeating; nudging`)
+      }
+      if (verdict.stop) {
+        finishedBecause = `stopped by the loop guard: ${call.function.name} repeated with no effect`
+        log.warn(finishedBecause)
+      }
+
       memory.record({
         turn,
         at: new Date().toISOString(),
@@ -184,6 +205,12 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
 
       await hud.follow(bot.username)
 
+      if (finishedBecause) {
+        log.info(`run ending: ${finishedBecause}`)
+        previousShot = png
+        break
+      }
+
       // ---- compact ---------------------------------------------------------
       await memory.compactIfNeeded()
 
@@ -193,7 +220,16 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
     log.info(`run finished at turn ${turn}. Usage: ${llm.summary()}`)
     writeFileSync(
       join(runDir, 'usage.json'),
-      JSON.stringify({ turns: turn, ...llm.totals, model: config.openrouter.model }, null, 2),
+      JSON.stringify(
+        {
+          turns: turn,
+          ...llm.totals,
+          model: config.openrouter.model,
+          endedBecause: finishedBecause ?? (stopping ? 'interrupted' : 'reached the turn limit'),
+        },
+        null,
+        2,
+      ),
       'utf8',
     )
 

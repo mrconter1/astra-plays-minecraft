@@ -8,7 +8,7 @@ import { repoRoot, runsDir } from '../util/paths.js'
 import { ProcessManager, type ProcId } from './processes.js'
 import { isSafeRunId, listRuns, runDetail } from './runs.js'
 import { deleteArchived, newWorld, serverInstalled, worldInfo } from './worlds.js'
-import { consolePage } from './page.js'
+import { hotModule } from '../util/hot.js'
 
 /**
  * Node refuses to spawn a .cmd without a shell (CVE-2024-27980), so `npx.cmd`
@@ -47,7 +47,13 @@ export async function serveConsole(opts: ConsoleOptions = {}): Promise<void> {
   const app = express()
   app.use(express.json())
 
-  app.get('/', (_req, res) => res.type('html').send(consolePage()))
+  // Re-read on change so editing the UI does not mean restarting a server that
+  // owns the Minecraft process and any run in flight.
+  const page = hotModule<() => string>(
+    new URL('./page.js', import.meta.url).href,
+    (m) => m.consolePage,
+  )
+  app.get('/', async (_req, res) => res.type('html').send((await page())()))
 
   // Screenshots and built replay pages, so a run's own artefacts are browsable.
   app.use('/runs', express.static(runsDir))

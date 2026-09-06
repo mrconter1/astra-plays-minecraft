@@ -257,6 +257,24 @@ the recorder existed have no snapshot and cannot be replayed in-game.
 `npm run play -- --resume runs/<timestamp>` picks a run back up: goal, notes and
 summary are restored, turn numbering continues.
 
+## Knowing when to stop
+
+`tool_choice` is `required`, so every turn must produce an action. Without a way
+to say "done", a model that has finished its goal does the only harmless thing
+left: it talks. One real run finished its goal on turn 1 and then spent turns 4
+to 9 announcing "task complete" in six different wordings, which was most of the
+run and most of its cost. That is a harness problem, not a model one.
+
+`finish(reason)` is the way out, and the prompt says so plainly. The reason is
+written to `usage.json` and shown in the panel, so you can see why a run stopped
+without reading the journal.
+
+The loop guard is the other half, for when the model does not take it. It warns
+after three equivalent actions in a row and ends the run at five. Equivalence is
+judged on shared vocabulary rather than string equality, because those six
+restatements were six different strings; comparing them exactly would have caught
+none of them. `npm test` covers exactly that case.
+
 ## Memory, in three layers that fail differently
 
 1. **The journal** is append-only on disk and never compacted. It is the record of
@@ -294,7 +312,7 @@ its starting coordinates to a note on turn 3, unprompted.
 
 `aim`, `turn`, `look_vertical`, `move`, `jump`, `mine_block`, `place_block`,
 `use_block`, `attack`, `craft`, `equip`, `eat`, `drop`, `wait`, `chat`,
-`remember`, `set_goal`, and `go_to` in assisted mode only.
+`remember`, `set_goal`, `finish`, and `go_to` in assisted mode only.
 
 The tool list is built per mode, so Astra is never shown an action it cannot use.
 

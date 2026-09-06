@@ -11,7 +11,7 @@ import { renderObservation } from '../agent/prompt.js'
 import { ServerConsole } from '../world/rcon.js'
 import { TickControl } from '../world/tick.js'
 import { Hud } from '../world/hud.js'
-import { cockpitPage } from './page.js'
+import { hotModule } from '../util/hot.js'
 
 export interface ManualOptions {
   /** Control API and socket for the cockpit. */
@@ -75,7 +75,12 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
   const app = express()
   app.use(express.json())
 
-  app.get('/', (_req, res) => res.type('html').send(cockpitPage()))
+  // Same reason as the panel: the cockpit owns a live bot and a viewer.
+  const page = hotModule<() => string>(
+    new URL('./page.js', import.meta.url).href,
+    (m) => m.cockpitPage,
+  )
+  app.get('/', async (_req, res) => res.type('html').send((await page())()))
 
   const http = createServer(app)
   const io = new SocketServer(http, { path: '/socket.io' })

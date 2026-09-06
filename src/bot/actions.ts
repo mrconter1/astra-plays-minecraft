@@ -26,6 +26,8 @@ export interface ActionContext {
   /** Astra's own notebook, persisted across compaction. */
   remember: (note: string) => void
   setGoal: (goal: string) => void
+  /** Ends the run after this turn. Optional so one-off callers need not supply it. */
+  finish?: (reason: string) => void
 }
 
 export interface Action {
@@ -673,6 +675,23 @@ export const ACTIONS: Action[] = [
       if (!note) return 'Nothing to remember.'
       remember(note)
       return `Noted: ${note}`
+    },
+  },
+
+  {
+    name: 'finish',
+    description:
+      'End the run. Call this when your goal is done, or when you are certain you cannot make ' +
+      'further progress. Say why in one sentence. There is no other way to stop, and repeating ' +
+      'an action to fill turns wastes them; if there is nothing left worth doing, finish.',
+    properties: {
+      reason: { type: 'string', description: 'Why you are stopping, in one sentence.' },
+    },
+    required: ['reason'],
+    async run({ finish }, args) {
+      const reason = str(args, 'reason').trim() || 'no reason given'
+      finish?.(reason)
+      return `Finishing: ${reason}`
     },
   },
 

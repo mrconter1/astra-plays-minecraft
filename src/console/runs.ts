@@ -18,6 +18,8 @@ export interface RunSummary {
   replayable: boolean
   hasTrack: boolean
   shots: number
+  /** Why the run stopped, once it has. Empty while it is still going. */
+  endedBecause: string
 }
 
 export interface RunDetail extends RunSummary {
@@ -89,7 +91,7 @@ function summarise(id: string, path: string): RunSummary {
     notes: [] as string[],
     lastTurn: 0,
   })
-  const usage = readJson(join(path, 'usage.json'), { cost: 0, model: '' })
+  const usage = readJson(join(path, 'usage.json'), { cost: 0, model: '', endedBecause: '' })
   const journal = readJsonl<{
     turn: number
     at: string
@@ -119,6 +121,7 @@ function summarise(id: string, path: string): RunSummary {
     replayable: existsSync(join(path, 'world-start')),
     hasTrack: existsSync(join(path, 'track.jsonl')),
     shots: countFiles(join(path, 'shots')),
+    endedBecause: usage.endedBecause ?? '',
   }
 }
 

@@ -62,6 +62,7 @@ Time and mind
   \`chat\`           speak; any human watching the server sees it
   \`remember\`       write a durable note (see below)
   \`set_goal\`       replace your stated objective
+  \`finish\`         end the run, saying why
 
 Nothing is reachable past about 4 blocks. If the crosshair says something is too far, walk towards it and aim again.
 `
@@ -98,6 +99,7 @@ Time and mind
   \`chat\`           speak; any human watching the server sees it
   \`remember\`       write a durable note (see below)
   \`set_goal\`       replace your stated objective
+  \`finish\`         end the run, saying why
 
 Nothing is reachable beyond about 4 blocks. If a block is further, \`go_to\` first, then mine.
 `
@@ -147,6 +149,7 @@ Write notes as you go, not when you remember to. By the time a summary has eaten
 - Read failure text. It says what was wrong: too far, blocked, missing an ingredient. Repeating the identical call is almost never the fix.
 ${h.embodied ? '- If you cannot see what you need, go and look for it. Turn, walk, tilt the view. Standing still and guessing will not work: you have no coordinates to guess with.' : '- Prefer `go_to` over repeated `move` past a few blocks. `move` walks into walls; `go_to` paths around them.'}
 - Keep one concrete objective in \`set_goal\` and change it when it is done or clearly wrong.
+- When the goal is done, or you are sure you cannot get further, call \`finish\` and say why. That is the only way to stop. Filling turns with restatements of what you already did wastes them, and repeating one action with no effect will end the run anyway.
 - Watch health and hunger. Eat before you are starving.
 - Do not dig straight down.`
 }

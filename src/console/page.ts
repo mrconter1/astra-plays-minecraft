@@ -394,6 +394,7 @@ export function consolePage(): string {
     $('detail-id').textContent = d.id;
     $('detail-note').textContent =
       d.turns + ' turns, $' + (d.cost || 0).toFixed(4) + ', ' + d.shots + ' frames' +
+      (d.endedBecause ? ' - ended: ' + d.endedBecause : '') +
       (d.replayable ? '' : ' - no world snapshot, so it cannot be replayed in Minecraft');
     $('b-replay-game').disabled = !d.replayable;
     $('b-replay-web').disabled = !d.hasTrack;
