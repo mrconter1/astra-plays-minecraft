@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { repoRoot } from '../util/paths.js'
 import { log } from '../util/log.js'
 
-export type ProcId = 'server' | 'play' | 'manual' | 'replay-server' | 'replay-ghost' | 'replay-web'
+export type ProcId = 'server' | 'play' | 'manual' | 'panel' | 'replay-server' | 'replay-ghost' | 'replay-web'
 
 export interface ProcState {
   id: ProcId
@@ -184,7 +184,7 @@ export class ProcessManager extends EventEmitter {
 
   /** Stops everything, youngest first, so children outlive their servers briefly. */
   async stopAll(): Promise<void> {
-    const order: ProcId[] = ['replay-ghost', 'replay-web', 'replay-server', 'manual', 'play', 'server']
+    const order: ProcId[] = ['replay-ghost', 'replay-web', 'replay-server', 'manual', 'play', 'server', 'panel']
     for (const id of order) await this.stop(id, 4000)
   }
 }

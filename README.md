@@ -39,9 +39,29 @@ npm run server:install -- -AcceptEula    # JRE if needed, Mojang jar, server.pro
 cp .env.example .env                     # then put your OpenRouter key in it
 ```
 
+## Start it
+
+```powershell
+npm start
+```
+
+That is the whole thing. It starts the control panel, has the panel start the
+Minecraft server, waits for the world to load, opens a cockpit session and
+launches your browser at it. Cold machine to playable in about twenty seconds.
+Ctrl-C in that terminal stops everything it started.
+
+It checks first, so a missing jar, an unaccepted EULA or a missing `.env` fails
+with the command that fixes it rather than halfway through booting a server.
+
+| | |
+|---|---|
+| **cockpit** | http://127.0.0.1:3030 - give it a goal, or drive it yourself |
+| **control panel** | http://127.0.0.1:3020 - runs, replays, worlds, server |
+| **minecraft** | `localhost:25565` - join with a 1.21.4 client, any name but `Astra` |
+
 ## The control panel
 
-One command, and everything else is a button.
+If you would rather start pieces yourself:
 
 ```powershell
 npm run console
@@ -425,6 +445,7 @@ teacher than a stack trace.
 ```
 src/
   index.ts          CLI
+  start.ts          npm start: brings the whole stack up in order
   console/          the control panel: processes, runs, worlds, page
   manual/           the cockpit: a session you drive, and its page
   loop.ts           the turn loop

@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "tsx src/index.ts start",
     "setup": "node scripts/setup.mjs",
     "console": "tsx src/index.ts console",
     "manual": "tsx src/index.ts manual",

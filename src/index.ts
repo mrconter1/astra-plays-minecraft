@@ -4,6 +4,8 @@ import { newestRun } from './util/paths.js'
 
 const USAGE = `astra-plays-minecraft
 
+  npm start                          start everything and open the cockpit
+
   npm run play                       start a new run
   npm run play -- --goal "..."       start with an objective
   npm run play -- --turns 50         stop after 50 turns
@@ -105,6 +107,12 @@ async function main(): Promise<void> {
       await new Promise<void>(() => {
         // serveManual installs its own signal handlers for cleanup.
       })
+      break
+    }
+
+    case 'start': {
+      const { startEverything } = await import('./start.js')
+      await startEverything()
       break
     }
 
