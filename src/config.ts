@@ -43,6 +43,9 @@ export const config = {
     contextTurns: num('CONTEXT_TURNS', 12),
     compactEvery: num('COMPACT_EVERY', 25),
     maxTurns: num('MAX_TURNS', 0),
+    // Told to Astra verbatim in the prompt, so these must be the real numbers.
+    notesCap: num('NOTES_CAP', 60),
+    compactTargetWords: num('COMPACT_TARGET_WORDS', 300),
   },
 }
 

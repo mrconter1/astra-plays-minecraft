@@ -95,7 +95,8 @@ export class Memory {
     // Notes are the one thing compaction must never lose, so they are also the
     // one thing worth capping, or a chatty model will fill the prompt with them.
     this.state.notes.push(note)
-    if (this.state.notes.length > 60) this.state.notes.splice(0, this.state.notes.length - 60)
+    const cap = config.harness.notesCap
+    if (this.state.notes.length > cap) this.state.notes.splice(0, this.state.notes.length - cap)
     writeFileSync(join(this.runDir, 'notes.md'), this.state.notes.map((n) => `- ${n}`).join('\n'), 'utf8')
     this.persist()
   }
@@ -160,7 +161,7 @@ export class Memory {
             'Preserve, above all else: coordinates of anything worth returning to, what is in storage and where, ' +
             'crafting and tool milestones reached, hazards met, and approaches that failed and why they failed. ' +
             'Drop repetition and routine movement. No preamble, no headings, no advice about what to do next. ' +
-            'Aim for under 300 words.',
+            `Aim for under ${config.harness.compactTargetWords} words.`,
         },
         {
           role: 'user',

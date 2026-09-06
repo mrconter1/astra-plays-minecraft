@@ -9,9 +9,11 @@ import { runAction, toolSchemas, type ActionContext } from './bot/actions.js'
 import { Eyes } from './vision/screenshot.js'
 import { ServerConsole } from './world/rcon.js'
 import { TickControl } from './world/tick.js'
+import { Hud } from './world/hud.js'
 import { Memory } from './agent/memory.js'
 import { OpenRouter } from './agent/openrouter.js'
 import { buildMessages, describeSetup } from './agent/prompt.js'
+import { Recorder } from './record/recorder.js'
 
 export interface PlayOptions {
   /** Existing run directory to continue, instead of starting fresh. */
@@ -45,7 +47,14 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
   const ticks = new TickControl(console_)
   await ticks.assertSupported()
 
+  // The snapshot has to happen before the bot joins, or the "before" world
+  // already has Astra's first footprints in it.
+  const recorder = new Recorder(runDir)
+  if (!opts.resume) await recorder.snapshotWorld(console_)
+
   const bot = await connect()
+  recorder.start(bot)
+
   const recentChat: string[] = []
   bot.on('chat', (username, message) => {
     if (username === bot.username) return
@@ -59,6 +68,10 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
 
   const eyes = new Eyes(bot)
   await eyes.open()
+
+  // Anyone spectating the server can now read Astra's reasoning over its head.
+  const hud = new Hud(console_)
+  await hud.attach(bot.username, 'waking up...')
 
   const ctx: ActionContext = {
     bot,
@@ -87,6 +100,7 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       turn++
 
       // ---- look ------------------------------------------------------------
+      const tThinkStart = recorder.mark()
       const { png } = await eyes.captureTo(runDir, turn)
       const obs = observe(bot, turn, [...recentChat])
 
@@ -134,7 +148,13 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       if (thought) log.step(turn, thought.split('\n')[0]?.slice(0, 140) ?? '')
       log.step(turn, `-> ${call.function.name}(${JSON.stringify(args)})`)
 
+      // Put the thought overhead before the action runs, so a spectator reads the
+      // reasoning and then watches it play out.
+      await hud.setThought(thought || '(no reasoning given)', turn)
+      await hud.status(`turn ${turn}  |  ${call.function.name}  |  $${llm.totals.cost.toFixed(4)}`)
+
       // ---- act -------------------------------------------------------------
+      const tActStart = recorder.mark()
       const result = await ticks.duringAction(() => runAction(ctx, call.function.name, args))
 
       // ---- let time pass ---------------------------------------------------
@@ -143,6 +163,9 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       const waitSeconds = call.function.name === 'wait' ? Number(args.seconds ?? 3) : 0
       const stepTicks = waitSeconds > 0 ? Math.round(waitSeconds * 20) : config.harness.ticksPerStep
       await ticks.step(stepTicks)
+      const tActEnd = recorder.mark()
+
+      recorder.recordTurn({ turn, tThinkStart, tActStart, tActEnd, thought, action: call.function.name, args, result })
 
       log.step(turn, `<- ${result}  [$${llm.totals.cost.toFixed(4)} total]`)
 
@@ -159,6 +182,8 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
         cost: completion.usage.cost,
       })
 
+      await hud.follow(bot.username)
+
       // ---- compact ---------------------------------------------------------
       await memory.compactIfNeeded()
 
@@ -172,6 +197,12 @@ export async function play(opts: PlayOptions = {}): Promise<void> {
       'utf8',
     )
 
+    await recorder.stop(bot)
+    try {
+      await hud.detach()
+    } catch {
+      // Server may already be gone; the caption dies with it.
+    }
     await eyes.close()
     try {
       await ticks.unfreeze()
