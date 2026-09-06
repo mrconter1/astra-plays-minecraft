@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import express from 'express'
 import { Server as SocketServer } from 'socket.io'
 import { config } from '../config.js'
-import { log } from '../util/log.js'
+import { listenOrExplain, log } from '../util/log.js'
 import { repoRoot, runsDir } from '../util/paths.js'
 import { ProcessManager, type ProcId } from './processes.js'
 import { isSafeRunId, listRuns, runDetail } from './runs.js'
@@ -106,7 +106,7 @@ export async function serveConsole(opts: ConsoleOptions = {}): Promise<void> {
         compactEvery: config.harness.compactEvery,
         version: config.mc.version,
       },
-      ports: { game: config.mc.port, replayGame: 25566, replayWeb: 3010, console: port },
+      ports: { game: config.mc.port, replayGame: 25566, replayWeb: 3010, console: port, cockpit: 3030, viewer: 3007 },
     }
   }
 
@@ -143,6 +143,9 @@ export async function serveConsole(opts: ConsoleOptions = {}): Promise<void> {
         if (!procs.isRunning('server')) {
           throw new Error('Start the Minecraft server first; the harness has nothing to join.')
         }
+        if (procs.isRunning('manual')) {
+          throw new Error('A manual session is running. Stop it before starting a model run.')
+        }
         const args = harness('play')
 
         const goal = String(body.goal ?? '').trim()
@@ -160,6 +163,23 @@ export async function serveConsole(opts: ConsoleOptions = {}): Promise<void> {
         procs.start('play', NODE, args, goal || (resume ? `resuming ${resume}` : 'no goal'))
         return {}
       }
+
+      case 'manual-start': {
+        if (!procs.isRunning('server')) {
+          throw new Error('Start the Minecraft server first; there is nothing to join.')
+        }
+        if (procs.isRunning('play')) {
+          // Two bots called Astra cannot both be on the server.
+          throw new Error('A model run is in progress. Stop it before taking the controls yourself.')
+        }
+        procs.start('manual', NODE, harness('manual'), 'you have the controls')
+        await new Promise((r) => setTimeout(r, 3000))
+        return { url: 'http://127.0.0.1:3030' }
+      }
+
+      case 'manual-stop':
+        await procs.stop('manual')
+        return {}
 
       case 'play-stop':
         // The loop traps SIGINT and finishes the turn in flight, so the run ends
@@ -233,6 +253,6 @@ export async function serveConsole(opts: ConsoleOptions = {}): Promise<void> {
   process.once('SIGTERM', shutdown)
 
   // Loopback only: this endpoint starts processes and can retire worlds.
-  await new Promise<void>((resolve) => http.listen(port, '127.0.0.1', resolve))
+  await listenOrExplain(http, port, '127.0.0.1', 'control panel')
   log.info(`control panel on http://127.0.0.1:${port}`)
 }

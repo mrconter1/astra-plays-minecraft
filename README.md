@@ -50,13 +50,45 @@ npm run console
 Then open **http://127.0.0.1:3020**.
 
 From there you can start and stop the Minecraft server, generate a new world
-(with a seed if you want one), give Astra a goal and launch a run, watch its
-output stream live, browse every past run with its notes and turns, and open any
-of the three replays. It binds to loopback only, because it starts processes and
+(with a seed if you want one), give Astra a goal and launch a run, watch the live
+first-person view and the streamed output, take the controls yourself in the
+cockpit, browse every past run with its notes and turns, and open any of the
+three replays. It binds to loopback only, because it starts processes and
 retires worlds.
 
 Everything it started dies with it, deliberately. Ctrl-C the panel and the
 Minecraft server, the run and any replay servers all stop too.
+
+## Driving it yourself
+
+```powershell
+npm run manual
+```
+
+Then **http://127.0.0.1:3030**, or hit **Open cockpit** in the panel.
+
+A bot with no model attached: it costs nothing, never calls OpenRouter, and runs
+the same `runAction` the agent runs through the same freeze, act, step cycle.
+What you feel there is what Astra feels, which makes it the fastest way to
+understand why a run went the way it did.
+
+**Click anywhere in the view to aim there.** The click position becomes
+`aim(x%, y%)`, the same action Astra calls, so you are pointing at things exactly
+the way it does. `W`/`S` walk, `A`/`D` turn, `Space` jumps, `Q` mines, and there
+is a palette for every other action with its real arguments.
+
+The view itself is prismarine-viewer's live render at 20 Hz, not the still
+screenshots. That is the answer to "can I see the movement between states": there
+never were discrete states, only discrete screenshots. Watching the render shows
+the camera actually swinging when you aim.
+
+The same live view appears in the control panel whenever a bot is driving, so you
+can watch a model run without a Minecraft client. Give it ten to twenty seconds
+on first load; the embedded scene has to receive chunks and build meshes before
+it shows anything but black.
+
+A model run and a manual session both join as `Astra`, so only one can be active
+at a time. The panel disables whichever you are not using.
 
 ## Or from the terminal
 
@@ -295,6 +327,7 @@ teacher than a stack trace.
 src/
   index.ts          CLI
   console/          the control panel: processes, runs, worlds, page
+  manual/           the cockpit: a session you drive, and its page
   loop.ts           the turn loop
   config.ts         .env into one typed object
   world/rcon.ts     RCON connection

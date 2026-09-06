@@ -3,7 +3,7 @@ import express from 'express'
 import { Server as SocketServer } from 'socket.io'
 import { mineflayer as mineflayerViewer } from 'prismarine-viewer'
 import { config } from '../config.js'
-import { log } from '../util/log.js'
+import { listenOrExplain, log } from '../util/log.js'
 import { connect, disconnect, type Astra } from '../bot/connect.js'
 import { observe } from '../bot/observe.js'
 import { activeActions, runAction, type ActionContext } from '../bot/actions.js'
@@ -173,7 +173,7 @@ export async function serveManual(opts: ManualOptions = {}): Promise<void> {
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
 
-  await new Promise<void>((resolve) => http.listen(port, '127.0.0.1', resolve))
+  await listenOrExplain(http, port, '127.0.0.1', 'cockpit')
   log.info(`cockpit on http://127.0.0.1:${port}`)
   log.info(`live view on http://127.0.0.1:${viewerPort}`)
 }

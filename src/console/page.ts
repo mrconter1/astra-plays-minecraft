@@ -95,6 +95,10 @@ export function consolePage(): string {
   .turnlist .a { font: 12px var(--mono); color: var(--accent); word-break: break-word; }
   .turnlist .r { font-size: 12.5px; color: var(--muted); }
   .turnlist .r.bad { color: var(--warn); }
+
+  .liveframe { position: relative; width: 100%; aspect-ratio: 3 / 2;
+               background: #0a0c0f; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .liveframe iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 </style>
 </head>
 <body>
@@ -132,6 +136,12 @@ export function consolePage(): string {
       <p class="hint" id="detail-note"></p>
       <div id="detail-notes"></div>
       <div class="turnlist" id="detail-turns"></div>
+    </div>
+
+    <div class="card" id="live-card" hidden>
+      <h2>Live view</h2>
+      <div class="liveframe"><iframe id="live" title="live first-person view"></iframe></div>
+      <p class="hint" id="live-hint"></p>
     </div>
 
     <div class="card">
@@ -178,6 +188,16 @@ export function consolePage(): string {
         <button class="danger" id="b-play-stop">Stop run</button>
       </div>
       <p class="hint" id="play-hint"></p>
+    </div>
+
+    <div class="card">
+      <h2>Drive it yourself</h2>
+      <p class="hint">No model, no cost. Click the live view to aim, exactly the action Astra calls.</p>
+      <div class="btnrow">
+        <button class="primary" id="b-manual-start">Open cockpit</button>
+        <button class="danger" id="b-manual-stop">Stop</button>
+      </div>
+      <p class="hint" id="manual-hint"></p>
     </div>
   </div>
 </main>
@@ -265,11 +285,40 @@ export function consolePage(): string {
           '<span class="tag">' + esc(a.replace('world.retired-', '')) + '</span>').join(' ') + '</p>'
       : '';
 
-    $('b-play-start').disabled = p.running || !s.running;
+    // A model run and a manual session both join as Astra, so only one at a time.
+    const manual = proc('manual');
+    $('b-play-start').disabled = p.running || manual.running || !s.running;
     $('b-play-stop').disabled = !p.running;
     $('play-hint').textContent = p.running
       ? 'Running: ' + p.detail
-      : (s.running ? 'Model: ' + STATE.defaults.model : 'Start the Minecraft server first.');
+      : manual.running
+        ? 'A manual session has the controls. Stop it first.'
+        : s.running ? 'Model: ' + STATE.defaults.model : 'Start the Minecraft server first.';
+
+    $('b-manual-start').disabled = manual.running || p.running || !s.running;
+    $('b-manual-stop').disabled = !manual.running;
+    $('manual-hint').textContent = manual.running
+      ? 'Cockpit at http://127.0.0.1:' + STATE.ports.cockpit
+      : p.running ? 'Stop the model run first.' : s.running ? '' : 'Start the Minecraft server first.';
+
+    // Both a model run and a manual session serve the same live render, so the
+    // one card covers watching and driving.
+    const driving = p.running || manual.running;
+    $('live-card').hidden = !driving;
+    if (driving) {
+      const url = 'http://' + location.hostname + ':' + STATE.ports.viewer + '/';
+      if ($('live').src !== url) $('live').src = url;
+      // The embedded scene needs to receive chunks and build meshes before it
+      // shows anything but black, which takes a good ten seconds. Saying so
+      // beats leaving a black rectangle with no explanation.
+      $('live-hint').innerHTML = '<span id="warm">Warming up the renderer, this takes a few seconds. </span>' + (manual.running
+        ? 'You have the controls. <a href="http://127.0.0.1:' + STATE.ports.cockpit + '" target="_blank">Open the cockpit</a> to aim and act.'
+        : 'Astra is playing. This is the same render the harness screenshots each turn.');
+      // Drop the warm-up note once it has plausibly finished.
+      setTimeout(() => { const w = $('warm'); if (w) w.remove(); }, 15000);
+    } else if ($('live').src) {
+      $('live').removeAttribute('src');
+    }
 
     renderRuns();
     renderTabs();
@@ -381,6 +430,13 @@ export function consolePage(): string {
     toast('Stopping after the turn in flight...');
     if (await act('play-stop')) toast('Run stopped.');
   };
+  $('b-manual-start').onclick = async () => {
+    toast('Starting a manual session...');
+    const r = await act('manual-start');
+    if (r && r.url) { toast('Cockpit ready.'); window.open(r.url, '_blank'); }
+  };
+  $('b-manual-stop').onclick = async () => { if (await act('manual-stop')) toast('Manual session stopped.'); };
+
   $('b-replay-game').onclick = async () => {
     if (!selected) return;
     toast('Starting the replay server, this takes a few seconds...');
