@@ -38,6 +38,7 @@
     "prismarine-world": "^3.7.0",
     "rcon-client": "^4.2.5",
     "socket.io": "^4.8.3",
+    "socket.io-client": "^4.8.3",
     "vec3": "^0.1.10"
   },
   "devDependencies": {

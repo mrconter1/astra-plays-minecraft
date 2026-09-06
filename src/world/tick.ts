@@ -20,6 +20,10 @@ export class TickControl {
   }
 
   async freeze(): Promise<void> {
+    // 'live' never freezes: the world runs normally and the model simply thinks
+    // while it does. Costs the fairness the freeze buys, gains a world that
+    // keeps moving for anyone watching.
+    if (config.harness.tickMode === 'live') return
     if (this.frozen) return
     await this.console_.send('tick freeze')
     this.frozen = true
@@ -33,6 +37,7 @@ export class TickControl {
 
   /** Runs exactly `ticks` ticks of the frozen world. 20 ticks = 1 second. */
   async step(ticks = config.harness.ticksPerStep): Promise<void> {
+    if (config.harness.tickMode === 'live') return
     if (ticks <= 0) return
     if (!this.frozen) await this.freeze()
     await this.console_.send(`tick step ${Math.round(ticks)}`)

@@ -185,6 +185,30 @@ running. Drag to orbit, scroll to zoom, and switch the camera to first person to
 ride behind Astra's own eyes. Same transport as the in-game replay, plus clickable
 turn markers and a live caption.
 
+## Watching it smoothly
+
+Two things make a run look jerky, and one of them was a bug.
+
+**The bug:** `bot.look()` sets the entity's rotation instantly, in both its force
+and non-force modes, and everything watching reads that field. So every aim and
+every turn arrived as a hard snap. Rotation is now swept across several ticks at
+a constant angular speed, `LOOK_MS` per quarter turn. Measured at the browser, a
+90 degree turn went from 2 delivered frames to 10.
+
+**The design:** with `TICK_MODE=think`, the world is frozen for the eight to
+fifteen seconds the model spends thinking, then runs while the action plays out.
+Nothing moves during a think, by design. `TICK_MODE=live` never freezes, so the
+world keeps running while the model thinks: the nicest to watch, at the cost of
+the fairness the freeze buys, because the agent is then punished for thinking
+slowly.
+
+The honest limit: `prismarine-viewer` is a debug renderer. It sets the camera
+straight from each update with no interpolation, so it can only be as smooth as
+the update rate, around 20 a second. **For genuinely smooth watching, join with a
+real Minecraft client** - the vanilla client interpolates other players' motion
+and renders at your monitor's rate. The browser view is for convenience, not
+fidelity.
+
 ## Two clocks
 
 A run has two honest durations, and both replays let you pick.
@@ -235,7 +259,8 @@ All of it in `.env`, see `.env.example`. The ones that matter:
 | `ASTRA_MODEL` | Which model plays. Needs vision **and** tool calling. |
 | `ASTRA_COMPACT_MODEL` | Cheap text model that writes the running summary. |
 | `TICKS_PER_STEP` | World time granted after each action. 20 ticks = 1 second. |
-| `TICK_MODE` | `think` (freeze across observation and the model call only) or `strict` (never unfreeze). |
+| `TICK_MODE` | `think` freezes across observation and the model call, `strict` never unfreezes, `live` never freezes at all. |
+| `LOOK_MS` | How long a quarter turn of the head takes. Bigger is smoother to watch, 0 snaps. |
 | `CONTEXT_TURNS` | Turns kept verbatim before compaction takes over. |
 | `COMPACT_EVERY` | How many turns accumulate before the older ones are folded into the summary. |
 | `EMBODIED` | `true` plays by looking and aiming; `false` restores coordinates, pathfinding and auto-aim. |
@@ -390,6 +415,7 @@ src/
   bot/observe.ts    the text half of a turn
   bot/actions.ts    the tools and their mineflayer implementations
   bot/camera.ts     screen position to camera rotation, and back
+  bot/look.ts       sweeping the head instead of snapping it
   vision/screenshot.ts  prismarine-viewer + headless Chromium
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction

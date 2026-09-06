@@ -2,6 +2,7 @@ import pathfinderPkg from 'mineflayer-pathfinder'
 import { Vec3 } from 'vec3'
 import { config } from '../config.js'
 import { aimFromScreen, REACH } from './camera.js'
+import { smoothLook } from './look.js'
 import type { Astra } from './connect.js'
 
 const { pathfinder, Movements, goals } = pathfinderPkg
@@ -124,7 +125,6 @@ function clearControls(bot: Astra): void {
   })
 }
 
-/** Finds an item in the inventory by exact name, then by loose substring. */
 /** What the crosshair is on, or null. Throws while chunks are still streaming. */
 function safeCursor(bot: Astra) {
   try {
@@ -134,6 +134,7 @@ function safeCursor(bot: Astra) {
   }
 }
 
+/** Finds an item in the inventory by exact name, then by loose substring. */
 function findItem(bot: Astra, query: string) {
   const q = query.toLowerCase().replace(/\s+/g, '_')
   const items = bot.inventory.items()
@@ -179,7 +180,7 @@ export const ACTIONS: Action[] = [
       const next = aimFromScreen(bot.entity.yaw, bot.entity.pitch, x, y)
       // Clamp before sending: the server rejects a pitch past straight up or down.
       const pitch = Math.max(-89 * DEG, Math.min(89 * DEG, next.pitch))
-      await bot.look(next.yaw, pitch, true)
+      await smoothLook(bot, next.yaw, pitch)
 
       const hit = safeCursor(bot)
       if (!hit) return `Aimed at ${Math.round(x)}%, ${Math.round(y)}%. Nothing solid within 6 blocks that way.`
@@ -211,12 +212,12 @@ export const ACTIONS: Action[] = [
     async run({ bot }, args) {
       const compass = str(args, 'compass')
       if (compass && compass in YAW_BY_COMPASS) {
-        await bot.look(YAW_BY_COMPASS[compass]!, bot.entity.pitch, true)
+        await smoothLook(bot, YAW_BY_COMPASS[compass]!, bot.entity.pitch)
         return `Turned to face ${compass}.`
       }
       const degrees = num(args, 'degrees', 0)
       if (degrees === 0) return 'No turn requested; give either compass or degrees.'
-      await bot.look(bot.entity.yaw + degrees * DEG, bot.entity.pitch, true)
+      await smoothLook(bot, bot.entity.yaw + degrees * DEG, bot.entity.pitch)
       return `Turned ${Math.abs(degrees)} degrees ${degrees > 0 ? 'left' : 'right'}.`
     },
   },
@@ -243,13 +244,13 @@ export const ACTIONS: Action[] = [
       const degrees = num(args, 'degrees', 30)
 
       if (direction === 'level') {
-        await bot.look(bot.entity.yaw, 0, true)
+        await smoothLook(bot, bot.entity.yaw, 0)
         return 'Looking level at the horizon.'
       }
 
       const delta = (direction === 'up' ? degrees : -degrees) * DEG
       const pitch = Math.max(-89 * DEG, Math.min(89 * DEG, bot.entity.pitch + delta))
-      await bot.look(bot.entity.yaw, pitch, true)
+      await smoothLook(bot, bot.entity.yaw, pitch)
       return `Looking ${direction}; pitch is now ${Math.round(pitch / DEG)} degrees.`
     },
   },

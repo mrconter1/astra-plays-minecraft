@@ -34,7 +34,12 @@ export const config = {
     password: str('RCON_PASSWORD', 'astra'),
   },
   harness: {
-    tickMode: (str('TICK_MODE', 'think') === 'strict' ? 'strict' : 'think') as 'think' | 'strict',
+    tickMode: (['strict', 'live', 'think'].includes(str('TICK_MODE', 'think'))
+      ? str('TICK_MODE', 'think')
+      : 'think') as 'think' | 'strict' | 'live',
+    // How long the head takes to sweep to a new angle. Real time, not game time:
+    // turning happens under freeze, so this costs nothing in game.
+    lookMs: num('LOOK_MS', 500),
     actionTimeoutMs: num('ACTION_TIMEOUT_S', 20) * 1000,
     ticksPerStep: num('TICKS_PER_STEP', 20),
     shotWidth: num('SHOT_WIDTH', 768),
