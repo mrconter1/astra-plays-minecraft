@@ -44,6 +44,10 @@ export const config = {
     compactEvery: num('COMPACT_EVERY', 25),
     maxTurns: num('MAX_TURNS', 0),
     // Told to Astra verbatim in the prompt, so these must be the real numbers.
+    // Embodied: Astra gets a picture and a crosshair, not a coordinate list.
+    // It has to aim at what it wants, the way a person does. Set false to
+    // restore the assisted mode (block coordinates, pathfinding, auto-aim).
+    embodied: (process.env.EMBODIED ?? 'true').toLowerCase() !== 'false',
     notesCap: num('NOTES_CAP', 60),
     compactTargetWords: num('COMPACT_TARGET_WORDS', 300),
   },

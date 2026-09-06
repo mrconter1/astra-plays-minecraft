@@ -18,6 +18,7 @@
     "server:start": "powershell -NoProfile -ExecutionPolicy Bypass -File server/start.ps1",
     "server:replay": "powershell -NoProfile -ExecutionPolicy Bypass -File server/replay.ps1",
     "typecheck": "tsc --noEmit",
+    "test": "tsx test/aim.test.ts",
     "build": "tsc",
     "replay:game": "tsx src/index.ts replay-game",
     "replay:web": "tsx src/index.ts replay-web"

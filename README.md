@@ -150,6 +150,37 @@ A run has two honest durations, and both replays let you pick.
 A five-turn run is 27 seconds of game time out of 89 real. Game time is the
 default, because several minutes of a motionless bot is not a replay.
 
+## Embodied or assisted
+
+`EMBODIED=true` (the default) makes Astra play the way a person does: it gets a
+picture and a crosshair, and it has to point at what it wants.
+
+|  | Embodied | Assisted |
+|---|---|---|
+| Nearby blocks | Not listed. Look for them. | Every notable block within 24, with coordinates, through walls |
+| Aiming | `aim(x%, y%)` at a position in the picture | Automatic; name a block and it is found and faced |
+| Mining | Breaks whatever the crosshair is on | `mine_block(name)` or coordinates |
+| Travel | `move` and `turn` | `go_to(x, y, z)` pathfinds around obstacles |
+| Entities | Only what is in frame, with a screen position | Everything within 32, with coordinates |
+
+The reason for the default is that assisted mode makes the screenshot
+decorative. Given both a picture and a coordinate list, the coordinates are
+always easier to act on, so the model never has to look - and then you are not
+testing whether it can play Minecraft, you are testing whether it can plan.
+
+`aim` takes a position in the rendered image as a percentage across and down.
+The harness converts that to a real camera rotation using the renderer's field
+of view (75 degrees vertical, 98 horizontal at the default size), building the
+ray in camera space and rotating it into the world, so it stays correct when the
+camera is pitched. `npm test` checks that, including a project-then-aim round
+trip.
+
+A real embodied run, ten turns: it aimed at a trunk it could see, was told the
+trunk was 6.5 blocks away and out of reach, walked, was blocked, walked again
+with a jump, broke the log with an argument-less `mine_block`, crafted a table,
+aimed at the ground, placed the table and crafted sticks on it. Set
+`EMBODIED=false` to get the assisted behaviour back for comparison.
+
 ## Configuration
 
 All of it in `.env`, see `.env.example`. The ones that matter:
@@ -162,6 +193,7 @@ All of it in `.env`, see `.env.example`. The ones that matter:
 | `TICK_MODE` | `think` (freeze across observation and the model call only) or `strict` (never unfreeze). |
 | `CONTEXT_TURNS` | Turns kept verbatim before compaction takes over. |
 | `COMPACT_EVERY` | How many turns accumulate before the older ones are folded into the summary. |
+| `EMBODIED` | `true` plays by looking and aiming; `false` restores coordinates, pathfinding and auto-aim. |
 | `NOTES_CAP` | How many `remember` notes are kept. Quoted to Astra in its prompt. |
 | `COMPACT_TARGET_WORDS` | Word budget the compactor is asked to hit. Also quoted to Astra. |
 | `MC_VERSION` | Pinned to 1.21.4 for a reason, see below. |
@@ -228,14 +260,11 @@ its starting coordinates to a note on turn 3, unprompted.
 
 ## Actions
 
-`turn`, `look_vertical`, `move`, `go_to`, `jump`, `mine_block`, `place_block`,
-`craft`, `equip`, `use_block`, `attack`, `eat`, `drop`, `wait`, `chat`, `remember`,
-`set_goal`.
+`aim`, `turn`, `look_vertical`, `move`, `jump`, `mine_block`, `place_block`,
+`use_block`, `attack`, `craft`, `equip`, `eat`, `drop`, `wait`, `chat`,
+`remember`, `set_goal`, and `go_to` in assisted mode only.
 
-`go_to` uses `mineflayer-pathfinder`, which is a real assist: it walks around
-obstacles and digs through them. Without it an agent spends twenty turns failing to
-reach a tree ten blocks away. `move` is the honest low-level alternative if you want
-to test navigation itself.
+The tool list is built per mode, so Astra is never shown an action it cannot use.
 
 Actions never throw at the model. A failure comes back as a sentence explaining what
 went wrong, because "you are 7 blocks away, that is out of reach" is a far better
@@ -272,7 +301,8 @@ src/
   world/tick.ts     freeze / step / unfreeze
   bot/connect.ts    joining the server
   bot/observe.ts    the text half of a turn
-  bot/actions.ts    the 17 tools and their mineflayer implementations
+  bot/actions.ts    the tools and their mineflayer implementations
+  bot/camera.ts     screen position to camera rotation, and back
   vision/screenshot.ts  prismarine-viewer + headless Chromium
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction

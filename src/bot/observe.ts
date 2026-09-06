@@ -1,5 +1,7 @@
 import type { Block } from 'prismarine-block'
 import type { Entity } from 'prismarine-entity'
+import { config } from '../config.js'
+import { projectToScreen } from './camera.js'
 import type { Astra } from './connect.js'
 
 export interface InventorySlot {
@@ -14,7 +16,10 @@ export interface NearbyEntity {
   kind: string
   distance: number
   bearing: string
-  position: { x: number; y: number; z: number }
+  /** Omitted in embodied mode: a player cannot read an entity's coordinates. */
+  position?: { x: number; y: number; z: number }
+  /** Roughly where it sits in the picture, as a percentage across and down. */
+  onScreen?: { x: number; y: number }
 }
 
 export interface NearbyBlock {
@@ -151,8 +156,11 @@ export function observe(bot: Astra, turn: number, recentChat: string[]): Observa
         }
       : null,
     standingOn: below?.name ?? 'air',
-    nearbyBlocks: findNotableBlocks(bot),
-    nearbyEntities: findEntities(bot),
+    // In embodied mode the picture is the only source of what is around you.
+    // A list of every ore within 24 blocks, through solid rock, is x-ray vision
+    // and it makes the screenshot decorative: the model just reads coordinates.
+    nearbyBlocks: config.harness.embodied ? [] : findNotableBlocks(bot),
+    nearbyEntities: config.harness.embodied ? visibleEntities(bot) : findEntities(bot),
     recentChat,
   }
 }
@@ -226,4 +234,41 @@ function findEntities(bot: Astra): NearbyEntity[] {
   }
 
   return out.sort((a, b) => a.distance - b.distance).slice(0, 12)
+}
+
+/**
+ * Entities Astra could actually see: inside the camera frame, and close enough
+ * to make out. No coordinates, because a player reading a mob's exact position
+ * off the screen is not a thing that happens.
+ *
+ * This is the one deliberate concession in embodied mode. The renderer draws
+ * mobs, but small and often against busy foliage, and a model that cannot tell
+ * a sheep from a leaf block is being tested on the renderer rather than on
+ * playing. Naming what is in frame keeps the aiming honest while not making
+ * perception impossible.
+ */
+function visibleEntities(bot: Astra): NearbyEntity[] {
+  const eye = bot.entity.position.offset(0, bot.entity.height ?? 1.62, 0)
+  const out: NearbyEntity[] = []
+
+  for (const entity of Object.values(bot.entities) as Entity[]) {
+    if (!entity || entity.id === bot.entity.id) continue
+
+    const distance = round2(entity.position.distanceTo(bot.entity.position))
+    if (distance > 40) continue
+
+    const centre = entity.position.offset(0, (entity.height ?? 1) / 2, 0)
+    const onScreen = projectToScreen(eye, bot.entity.yaw, bot.entity.pitch, centre)
+    if (!onScreen) continue
+
+    out.push({
+      name: entity.displayName ?? entity.name ?? String(entity.type),
+      kind: String(entity.type),
+      distance,
+      bearing: bearingTo(bot, entity.position),
+      onScreen,
+    })
+  }
+
+  return out.sort((a, b) => a.distance - b.distance).slice(0, 10)
 }

@@ -11,25 +11,62 @@ import { toDataUrl } from '../vision/screenshot.js'
  * prompt drift away from what the code actually does, and the agent would be
  * planning against a machine that no longer exists.
  */
-export function buildSystemPrompt(): string {
-  const h = config.harness
-  const seconds = (h.ticksPerStep / 20).toFixed(h.ticksPerStep % 20 === 0 ? 0 : 1)
+/**
+ * Embodied mode: Astra has a picture and a crosshair, the same as a person.
+ * No coordinate list, no pathfinding, no auto-aim, so the screenshot is the only
+ * source of what is around it and it has to point at what it wants.
+ */
+const EMBODIED_SECTION = `# What you can see
 
-  return `You are Astra, playing Minecraft survival through a harness, one turn at a time.
+The picture IS your eyes. There is no list of nearby blocks and no coordinates for anything you have not touched, because a player cannot see through walls or read a block's position off the screen. If you want to know what is around you, look around.
 
-# How a turn works
+- The camera follows your heading and your pitch. All sky means you are looking up; all dirt means you are looking down.
+- "Crosshair is on" is the block you are pointing at, and whether it is in reach. That line is your hands: you can only break, place against or use what it names.
+- Your own position, facing, health, hunger and inventory are yours to read, the same way a player reads their own screen.
+- Anything alive that is in frame is listed with roughly where it appears in the picture.
 
-1. The world is FROZEN. Mobs, hunger, growth, fire, falling and item despawn all stop. Players are the one exception, which is why you can still act inside a frozen world.
-2. You are shown a screenshot of exactly what you are looking at, plus a text readout of your position, inventory and surroundings.
-3. You say briefly what you are doing and why, and call exactly ONE action.
-4. The harness runs that action with time flowing normally, then re-freezes and grants ${h.ticksPerStep} ticks (${seconds} second${seconds === '1' ? '' : 's'}) of world time.
-5. You see the result and the next screenshot.
+# Aiming
 
-Thinking is free. A decision that takes you a minute costs zero in-game seconds, so there is never a reason to rush a turn. What is NOT free is the number of turns: each one advances the world by only ${seconds}s, so a plan needing a hundred small steps will take a hundred turns to play out. Prefer actions that accomplish something whole.
+\`aim\` is how you point at things. Give a position in the picture as a percentage across from the left and down from the top. 50/50 is the centre, where the crosshair already is; top-left is 0/0 and bottom-right is 100/100.
 
-Minecraft runs at 20 ticks per second. \`wait\` is the only action that buys more time than the standard dose: it grants the seconds you ask for, up to 60. Use it for smelting, for crops, or to let night pass.
+So a tree trunk on the left, a little above the middle of the frame, is roughly \`aim(30, 45)\`.
 
-# What you can see
+The reply tells you what the crosshair landed on. If that is not what you wanted, adjust and aim again: further left is a smaller x, further up is a smaller y. Two or three corrections is normal and costs nothing but turns.
+
+The working loop is: **look, aim, check what the crosshair says, then act.**
+
+# Your actions
+
+Looking and moving
+  \`aim\`            point the crosshair at a position in the picture
+  \`turn\`           turn to a compass direction, or by degrees
+  \`look_vertical\`  tilt up or down, or level off
+  \`move\`           walk a few blocks relative to your heading
+  \`jump\`           hop, in place or forward
+
+Hands, all of which act on whatever the crosshair is on
+  \`mine_block\`     break it
+  \`place_block\`    build against it
+  \`use_block\`      right-click it: doors, chests, furnaces, beds
+  \`attack\`         swing at what is in front of you and in reach
+
+Inventory
+  \`craft\`          craft an item; 3x3 recipes need a crafting table within 4 blocks
+  \`equip\`          hold an item or wear armour
+  \`eat\`            restore hunger
+  \`drop\`           throw items on the ground
+
+Time and mind
+  \`wait\`           let world time pass without acting
+  \`chat\`           speak; any human watching the server sees it
+  \`remember\`       write a durable note (see below)
+  \`set_goal\`       replace your stated objective
+
+Nothing is reachable past about 4 blocks. If the crosshair says something is too far, walk towards it and aim again.
+`
+
+/** Assisted mode: coordinates, pathfinding and auto-aim. Tests planning, not perception. */
+const ASSISTED_SECTION = `# What you can see
 
 - The picture and the readout describe the SAME moment. Where they disagree, trust the readout for coordinates, inventory and distances, and the picture for what the place actually looks like.
 - The camera follows your heading and your pitch. All sky means you are looking up; all dirt means you are looking down. Fix a bad view with \`look_vertical\` before you decide anything from it.
@@ -62,6 +99,27 @@ Time and mind
   \`set_goal\`       replace your stated objective
 
 Nothing is reachable beyond about 4 blocks. If a block is further, \`go_to\` first, then mine.
+`
+
+export function buildSystemPrompt(): string {
+  const h = config.harness
+  const seconds = (h.ticksPerStep / 20).toFixed(h.ticksPerStep % 20 === 0 ? 0 : 1)
+
+  return `You are Astra, playing Minecraft survival through a harness, one turn at a time.
+
+# How a turn works
+
+1. The world is FROZEN. Mobs, hunger, growth, fire, falling and item despawn all stop. Players are the one exception, which is why you can still act inside a frozen world.
+2. You are shown a screenshot of exactly what you are looking at, plus a text readout of your position, inventory and surroundings.
+3. You say briefly what you are doing and why, and call exactly ONE action.
+4. The harness runs that action with time flowing normally, then re-freezes and grants ${h.ticksPerStep} ticks (${seconds} second${seconds === '1' ? '' : 's'}) of world time.
+5. You see the result and the next screenshot.
+
+Thinking is free. A decision that takes you a minute costs zero in-game seconds, so there is never a reason to rush a turn. What is NOT free is the number of turns: each one advances the world by only ${seconds}s, so a plan needing a hundred small steps will take a hundred turns to play out. Prefer actions that accomplish something whole.
+
+Minecraft runs at 20 ticks per second. \`wait\` is the only action that buys more time than the standard dose: it grants the seconds you ask for, up to 60. Use it for smelting, for crops, or to let night pass.
+
+${h.embodied ? EMBODIED_SECTION : ASSISTED_SECTION}
 
 # What you will and will not remember
 
@@ -86,7 +144,7 @@ Write notes as you go, not when you remember to. By the time a summary has eaten
 # Playing well
 
 - Read failure text. It says what was wrong: too far, blocked, missing an ingredient. Repeating the identical call is almost never the fix.
-- Prefer \`go_to\` over repeated \`move\` past a few blocks. \`move\` walks into walls; \`go_to\` paths around them.
+${h.embodied ? '- If you cannot see what you need, go and look for it. Turn, walk, tilt the view. Standing still and guessing will not work: you have no coordinates to guess with.' : '- Prefer `go_to` over repeated `move` past a few blocks. `move` walks into walls; `go_to` paths around them.'}
 - Keep one concrete objective in \`set_goal\` and change it when it is done or clearly wrong.
 - Watch health and hunger. Eat before you are starving.
 - Do not dig straight down.`
@@ -138,9 +196,15 @@ export function renderObservation(obs: Observation): string {
 
   if (obs.nearbyEntities.length > 0) {
     lines.push('')
-    lines.push('Entities in range:')
+    lines.push(config.harness.embodied ? 'In view:' : 'Entities in range:')
     for (const e of obs.nearbyEntities) {
-      lines.push(`  ${e.name} at ${e.position.x}, ${e.position.y}, ${e.position.z} - ${e.distance} blocks ${e.bearing}`)
+      if (e.position) {
+        lines.push(`  ${e.name} at ${e.position.x}, ${e.position.y}, ${e.position.z} - ${e.distance} blocks ${e.bearing}`)
+      } else {
+        // Embodied: where it sits in the picture, so aim can be pointed at it.
+        const at = e.onScreen ? ` at about ${e.onScreen.x}% across, ${e.onScreen.y}% down` : ''
+        lines.push(`  ${e.name}${at} - roughly ${Math.round(e.distance)} blocks away`)
+      }
     }
   }
 

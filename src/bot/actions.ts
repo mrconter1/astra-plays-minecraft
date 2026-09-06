@@ -1,6 +1,7 @@
 import pathfinderPkg from 'mineflayer-pathfinder'
 import { Vec3 } from 'vec3'
 import { config } from '../config.js'
+import { aimFromScreen } from './camera.js'
 import type { Astra } from './connect.js'
 
 const { pathfinder, Movements, goals } = pathfinderPkg
@@ -32,6 +33,12 @@ export interface Action {
   description: string
   properties: Record<string, unknown>
   required?: string[]
+  /**
+   * 'assisted' actions hand Astra coordinates or pathfinding, which a player
+   * does not have. 'embodied' ones only exist once it must aim for itself.
+   * Anything unmarked is offered in both modes.
+   */
+  only?: 'assisted' | 'embodied'
   /** Returns a short human-readable account of what happened, good and bad. */
   run: (ctx: ActionContext, args: Record<string, unknown>) => Promise<string>
 }
@@ -100,6 +107,15 @@ function clearControls(bot: Astra): void {
 }
 
 /** Finds an item in the inventory by exact name, then by loose substring. */
+/** What the crosshair is on, or null. Throws while chunks are still streaming. */
+function safeCursor(bot: Astra) {
+  try {
+    return bot.blockAtCursor(6) ?? null
+  } catch {
+    return null
+  }
+}
+
 function findItem(bot: Astra, query: string) {
   const q = query.toLowerCase().replace(/\s+/g, '_')
   const items = bot.inventory.items()
@@ -125,6 +141,39 @@ function ensurePathfinder(bot: Astra): void {
 // ------------------------------------------------------------------ actions
 
 export const ACTIONS: Action[] = [
+  {
+    name: 'aim',
+    description:
+      'Point your crosshair at something you can see in the picture. Give its position as a ' +
+      'percentage across from the left and down from the top: 50/50 is dead centre, where the ' +
+      'crosshair already points. This is how you line up anything you want to mine, place ' +
+      'against or use. The result tells you what the crosshair landed on, so if you miss, ' +
+      'adjust and aim again.',
+    properties: {
+      x: { type: 'number', description: 'Percent across the picture from the left, 0 to 100.' },
+      y: { type: 'number', description: 'Percent down the picture from the top, 0 to 100.' },
+    },
+    required: ['x', 'y'],
+    only: 'embodied',
+    async run({ bot }, args) {
+      const x = num(args, 'x', 50)
+      const y = num(args, 'y', 50)
+      const next = aimFromScreen(bot.entity.yaw, bot.entity.pitch, x, y)
+      // Clamp before sending: the server rejects a pitch past straight up or down.
+      const pitch = Math.max(-89 * DEG, Math.min(89 * DEG, next.pitch))
+      await bot.look(next.yaw, pitch, true)
+
+      const hit = safeCursor(bot)
+      if (!hit) return `Aimed at ${Math.round(x)}%, ${Math.round(y)}%. Nothing solid within 6 blocks that way.`
+
+      const distance = hit.position.offset(0.5, 0.5, 0.5).distanceTo(bot.entity.position)
+      return (
+        `Aimed at ${Math.round(x)}%, ${Math.round(y)}%. Crosshair is now on ${hit.name} ` +
+        `${distance.toFixed(1)} blocks away${distance <= 4.5 ? ', in reach.' : ', too far to touch; get closer.'}`
+      )
+    },
+  },
+
   {
     name: 'turn',
     description:
@@ -236,6 +285,7 @@ export const ACTIONS: Action[] = [
       range: { type: 'number', description: 'How close is close enough, in blocks. Default 1.' },
     },
     required: ['x', 'y', 'z'],
+    only: 'assisted',
     async run({ bot }, args) {
       ensurePathfinder(bot)
       const x = num(args, 'x', 0)
@@ -274,29 +324,38 @@ export const ACTIONS: Action[] = [
 
   {
     name: 'mine_block',
-    description:
-      'Break a block. Give coordinates, or a block name to break the nearest one of that kind. ' +
-      'You must be within about 4 blocks of it, so go_to first if it is further away. ' +
-      'The right tool must be equipped for the drop to be collected.',
-    properties: {
-      name: { type: 'string', description: 'Block name, for example oak_log or stone.' },
-      x: { type: 'number' },
-      y: { type: 'number' },
-      z: { type: 'number' },
-    },
+    description: config.harness.embodied
+      ? 'Break the block your crosshair is on. Aim at it first and check the readout says it is ' +
+        'in reach. Takes no arguments: you break what you are looking at, the same as clicking.'
+      : 'Break a block. Give coordinates, or a block name to break the nearest one of that kind. ' +
+        'You must be within about 4 blocks of it, so go_to first if it is further away. ' +
+        'The right tool must be equipped for the drop to be collected.',
+    properties: config.harness.embodied
+      ? {}
+      : {
+          name: { type: 'string', description: 'Block name, for example oak_log or stone.' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          z: { type: 'number' },
+        },
     async run({ bot }, args) {
       const name = str(args, 'name')
       let target = null
 
-      if (args.x !== undefined && args.z !== undefined) {
+      if (config.harness.embodied) {
+        // Embodied play breaks what you are looking at, nothing else. Naming a
+        // block and having the harness find and face it is the auto-aim that
+        // made the screenshot pointless.
+        target = safeCursor(bot)
+        if (!target) return 'Your crosshair is not on anything within reach. Use aim first.'
+      } else if (args.x !== undefined && args.z !== undefined) {
         target = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
       } else if (name) {
         const id = bot.registry.blocksByName[name]?.id
         if (id === undefined) return `There is no block called "${name}".`
-        const found = bot.findBlock({ matching: [id], maxDistance: 5 })
-        target = found
+        target = bot.findBlock({ matching: [id], maxDistance: 5 })
       } else {
-        target = bot.blockAtCursor(5)
+        target = safeCursor(bot)
       }
 
       if (!target) return `Found no such block within reach. Move closer with go_to first.`
@@ -335,29 +394,45 @@ export const ACTIONS: Action[] = [
 
   {
     name: 'place_block',
-    description:
-      'Place a block from your inventory against a surface. Give the coordinates of an existing ' +
-      'block to place against, and which face of it to build on.',
-    properties: {
-      name: { type: 'string', description: 'Item name to place, for example dirt or crafting_table.' },
-      x: { type: 'number', description: 'X of the existing block to place against.' },
-      y: { type: 'number' },
-      z: { type: 'number' },
-      face: {
-        type: 'string',
-        enum: ['top', 'bottom', 'north', 'south', 'east', 'west'],
-        description: 'Which face of the reference block to build on. Default top.',
-      },
-    },
-    required: ['name', 'x', 'y', 'z'],
+    description: config.harness.embodied
+      ? 'Place a block from your inventory against whatever your crosshair is on. Aim at the ' +
+        'surface you want to build against first, then say which face of it to build on.'
+      : 'Place a block from your inventory against a surface. Give the coordinates of an existing ' +
+        'block to place against, and which face of it to build on.',
+    properties: config.harness.embodied
+      ? {
+          name: { type: 'string', description: 'Item name to place, for example dirt or crafting_table.' },
+          face: {
+            type: 'string',
+            enum: ['top', 'bottom', 'north', 'south', 'east', 'west'],
+            description: 'Which face of the block you are aiming at. Default top.',
+          },
+        }
+      : {
+          name: { type: 'string', description: 'Item name to place, for example dirt or crafting_table.' },
+          x: { type: 'number', description: 'X of the existing block to place against.' },
+          y: { type: 'number' },
+          z: { type: 'number' },
+          face: {
+            type: 'string',
+            enum: ['top', 'bottom', 'north', 'south', 'east', 'west'],
+            description: 'Which face of the reference block to build on. Default top.',
+          },
+        },
+    required: config.harness.embodied ? ['name'] : ['name', 'x', 'y', 'z'],
     async run({ bot }, args) {
       const name = str(args, 'name')
       const item = findItem(bot, name)
       if (!item) return `You have no ${name} in your inventory.`
 
-      const reference = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+      const reference = config.harness.embodied
+        ? safeCursor(bot)
+        : bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+
       if (!reference || reference.name === 'air') {
-        return 'There is no solid block at those coordinates to place against.'
+        return config.harness.embodied
+          ? 'Your crosshair is not on a solid block to build against. Aim at one first.'
+          : 'There is no solid block at those coordinates to place against.'
       }
 
       const faces: Record<string, Vec3> = {
@@ -443,14 +518,24 @@ export const ACTIONS: Action[] = [
 
   {
     name: 'use_block',
-    description:
-      'Right-click a block: open a door or chest, use a furnace, sleep in a bed. ' +
-      'Must be within about 4 blocks.',
-    properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
-    required: ['x', 'y', 'z'],
+    description: config.harness.embodied
+      ? 'Right-click whatever your crosshair is on: open a door or chest, use a furnace, sleep ' +
+        'in a bed. Aim at it first. Takes no arguments.'
+      : 'Right-click a block: open a door or chest, use a furnace, sleep in a bed. ' +
+        'Must be within about 4 blocks.',
+    properties: config.harness.embodied
+      ? {}
+      : { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
+    required: config.harness.embodied ? [] : ['x', 'y', 'z'],
     async run({ bot }, args) {
-      const block = bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
-      if (!block) return 'No block at those coordinates.'
+      const block = config.harness.embodied
+        ? safeCursor(bot)
+        : bot.blockAt(new Vec3(num(args, 'x', 0), num(args, 'y', 0), num(args, 'z', 0)))
+      if (!block) {
+        return config.harness.embodied
+          ? 'Your crosshair is not on anything usable. Aim at it first.'
+          : 'No block at those coordinates.'
+      }
       try {
         await bot.activateBlock(block)
         return `Used ${block.name} at ${pos(block.position)}.`
@@ -462,18 +547,34 @@ export const ACTIONS: Action[] = [
 
   {
     name: 'attack',
-    description: 'Attack the nearest entity of a given name, or whatever you are looking at.',
-    properties: {
-      name: { type: 'string', description: 'Entity name, for example zombie, cow, sheep.' },
-      swings: { type: 'number', description: 'How many times to hit it, default 3.' },
-    },
+    description: config.harness.embodied
+      ? 'Swing at whatever is in front of you and within reach. Aim at it first. ' +
+        'You cannot hit something behind you or across the field.'
+      : 'Attack the nearest entity of a given name, or whatever you are looking at.',
+    properties: config.harness.embodied
+      ? { swings: { type: 'number', description: 'How many times to hit it, default 3.' } }
+      : {
+          name: { type: 'string', description: 'Entity name, for example zombie, cow, sheep.' },
+          swings: { type: 'number', description: 'How many times to hit it, default 3.' },
+        },
     async run({ bot }, args) {
       const name = str(args, 'name').toLowerCase()
-      const target = name
-        ? bot.nearestEntity((e) => (e.name ?? '').toLowerCase() === name)
-        : bot.nearestEntity((e) => e.id !== bot.entity.id)
 
-      if (!target) return name ? `No ${name} is nearby.` : 'Nothing is nearby to attack.'
+      // Embodied: you swing at what is in front of you. Picking the nearest
+      // creeper anywhere in a 32-block radius is aimbot, not combat.
+      const target = config.harness.embodied
+        ? bot.nearestEntity((e) => e.id !== bot.entity.id && inFrontOf(bot, e.position, 4.5))
+        : name
+          ? bot.nearestEntity((e) => (e.name ?? '').toLowerCase() === name)
+          : bot.nearestEntity((e) => e.id !== bot.entity.id)
+
+      if (!target) {
+        return config.harness.embodied
+          ? 'Nothing is in front of you and in reach. Aim at it and get closer.'
+          : name
+            ? `No ${name} is nearby.`
+            : 'Nothing is nearby to attack.'
+      }
       const distance = target.position.distanceTo(bot.entity.position)
       if (distance > 4) {
         return `The ${target.name} is ${distance.toFixed(1)} blocks away, out of reach. Move closer first.`
@@ -591,11 +692,30 @@ export const ACTIONS: Action[] = [
   },
 ]
 
+/** Within `reach` blocks and inside a rough forward cone, i.e. swingable. */
+function inFrontOf(bot: Astra, target: { x: number; y: number; z: number }, reach: number): boolean {
+  const dx = target.x - bot.entity.position.x
+  const dy = target.y - bot.entity.position.y
+  const dz = target.z - bot.entity.position.z
+  if (Math.hypot(dx, dy, dz) > reach) return false
+
+  const forward = [-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw)]
+  const flat = Math.hypot(dx, dz) || 1
+  const alignment = (forward[0]! * dx + forward[2]! * dz) / flat
+  return alignment > 0.5 // within about 60 degrees of straight ahead
+}
+
+/** The actions offered in the current mode. */
+export function activeActions(): Action[] {
+  const mode = config.harness.embodied ? 'embodied' : 'assisted'
+  return ACTIONS.filter((a) => !a.only || a.only === mode)
+}
+
 export const ACTIONS_BY_NAME = new Map(ACTIONS.map((a) => [a.name, a]))
 
-/** The tool list handed to the model on every turn. */
+/** The tool list handed to the model on every turn, for the current mode. */
 export function toolSchemas(): ToolSchema[] {
-  return ACTIONS.map((a) => ({
+  return activeActions().map((a) => ({
     type: 'function' as const,
     function: {
       name: a.name,
@@ -618,6 +738,11 @@ export async function runAction(
 ): Promise<string> {
   const action = ACTIONS_BY_NAME.get(name)
   if (!action) return `There is no action called "${name}".`
+
+  const mode = config.harness.embodied ? 'embodied' : 'assisted'
+  if (action.only && action.only !== mode) {
+    return `The action "${name}" is not available in ${mode} mode.`
+  }
 
   try {
     return await withTimeout(action.run(ctx, args), config.harness.actionTimeoutMs + 5000, name)
