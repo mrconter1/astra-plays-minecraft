@@ -24,15 +24,21 @@
   "dependencies": {
     "canvas": "^3.2.3",
     "dotenv": "^17.2.1",
+    "express": "^5.2.1",
     "minecraft-data": "^3.83.0",
     "mineflayer": "^4.23.0",
     "mineflayer-pathfinder": "^2.4.5",
     "playwright": "^1.50.0",
+    "prismarine-chunk": "^1.41.0",
+    "prismarine-provider-anvil": "^2.13.0",
     "prismarine-viewer": "^1.33.0",
+    "prismarine-world": "^3.7.0",
     "rcon-client": "^4.2.5",
+    "socket.io": "^4.8.3",
     "vec3": "^0.1.10"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^22.10.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

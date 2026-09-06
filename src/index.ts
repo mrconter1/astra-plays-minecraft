@@ -15,6 +15,7 @@ const USAGE = `astra-plays-minecraft
   npm run server:replay -- -Run runs/...   start the replay server (own window)
   npm run replay:game                drive the ghost on the replay server
   npm run replay:game -- --run runs/... --clock real --speed 2
+  npm run replay:web                 orbit replay in a browser, no client needed
 
 The server must already be running (npm run server:start).`
 
@@ -73,6 +74,23 @@ async function main(): Promise<void> {
       })
       break
     }
+    case 'replay-web': {
+      const { serveWebReplay } = await import('./replay/web.js')
+      const speed = flag(argv, 'speed')
+      const clockArg = flag(argv, 'clock')
+      await serveWebReplay({
+        runDir: flag(argv, 'run') ?? newestRun(),
+        port: Number(flag(argv, 'port') ?? 3010),
+        clock: clockArg === 'real' ? 'real' : 'game',
+        speed: speed ? Number(speed) : 1,
+      })
+      await new Promise<void>((resolve) => {
+        process.once('SIGINT', resolve)
+        process.once('SIGTERM', resolve)
+      })
+      break
+    }
+
     default:
       console.log(USAGE)
       process.exitCode = 1
