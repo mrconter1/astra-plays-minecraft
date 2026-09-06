@@ -1,5 +1,6 @@
 import { log } from './util/log.js'
 import { observeOnce, play, shotOnce } from './loop.js'
+import { newestRun } from './util/paths.js'
 
 const USAGE = `astra-plays-minecraft
 
@@ -10,6 +11,10 @@ const USAGE = `astra-plays-minecraft
 
   npm run observe                    print one observation and exit
   npm run shot                       render one screenshot and exit
+
+  npm run server:replay -- -Run runs/...   start the replay server (own window)
+  npm run replay:game                drive the ghost on the replay server
+  npm run replay:game -- --run runs/... --clock real --speed 2
 
 The server must already be running (npm run server:start).`
 
@@ -39,6 +44,35 @@ async function main(): Promise<void> {
     case 'shot':
       await shotOnce()
       break
+
+    case 'replay-game': {
+      const { Ghost } = await import('./replay/ghost.js')
+      const speed = flag(argv, 'speed')
+      const clockArg = flag(argv, 'clock')
+      const ghost = new Ghost({
+        runDir: flag(argv, 'run') ?? newestRun(),
+        port: Number(flag(argv, 'port') ?? 25566),
+        rconPort: Number(flag(argv, 'rcon') ?? 25576),
+        clock: clockArg === 'real' ? 'real' : 'game',
+        speed: speed ? Number(speed) : 1,
+        autoplay: !argv.includes('--paused'),
+      })
+      await ghost.start()
+      // The ghost lives until interrupted; the loop is its own timer. Both
+      // signals are handled, because a SIGTERM that skipped cleanup would leave
+      // an orphaned caption entity floating in the replay world.
+      await new Promise<void>((resolve) => {
+        let closing = false
+        const shutdown = () => {
+          if (closing) return
+          closing = true
+          void ghost.stop().then(resolve)
+        }
+        process.once('SIGINT', shutdown)
+        process.once('SIGTERM', shutdown)
+      })
+      break
+    }
     default:
       console.log(USAGE)
       process.exitCode = 1

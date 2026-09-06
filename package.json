@@ -15,8 +15,11 @@
     "replay": "node scripts/replay.mjs",
     "server:install": "powershell -NoProfile -ExecutionPolicy Bypass -File server/install.ps1",
     "server:start": "powershell -NoProfile -ExecutionPolicy Bypass -File server/start.ps1",
+    "server:replay": "powershell -NoProfile -ExecutionPolicy Bypass -File server/replay.ps1",
     "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "build": "tsc",
+    "replay:game": "tsx src/index.ts replay-game",
+    "replay:web": "tsx src/index.ts replay-web"
   },
   "dependencies": {
     "canvas": "^3.2.3",

@@ -103,7 +103,18 @@ export class Recorder {
       // save-all returns before the flush has fully settled on disk.
       await sleep(1500)
       if (existsSync(dest)) await rm(dest, { recursive: true, force: true })
-      await cp(source, dest, { recursive: true })
+      await cp(source, dest, {
+        recursive: true,
+        // The running server holds session.lock open, so copying it fails with
+        // EBUSY. A world loads perfectly well without one; the next server to
+        // open the copy writes its own.
+        filter: (src) => !src.endsWith('session.lock'),
+      })
+    } catch (e) {
+      // A missing snapshot costs the in-game replay, not the run. Losing a whole
+      // session of play to a file-copy error would be a much worse trade.
+      log.warn(`world snapshot failed (${(e as Error).message}); this run will not be replayable in-game`)
+      return null
     } finally {
       // Leaving a server with saving disabled would lose the whole run.
       await console_.send('save-on')

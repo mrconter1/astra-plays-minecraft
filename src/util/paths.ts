@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,4 +18,21 @@ export function newRunDir(): string {
 export function ensureDir(p: string): string {
   mkdirSync(p, { recursive: true })
   return p
+}
+
+/** The most recent run directory that actually has a recorded track. */
+export function newestRun(): string {
+  const dirs = readdirSync(runsDir)
+    .map((name) => join(runsDir, name))
+    .filter((p) => statSync(p).isDirectory() && existsSync(join(p, 'track.jsonl')))
+    .sort()
+
+  const newest = dirs[dirs.length - 1]
+  if (!newest) {
+    throw new Error(
+      'No run in runs/ has a track.jsonl. Play a run first; runs recorded before ' +
+        'the recorder existed cannot be replayed in-game.',
+    )
+  }
+  return newest
 }

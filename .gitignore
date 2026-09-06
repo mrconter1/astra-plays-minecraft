@@ -6,6 +6,9 @@ dist/
 # Runtime output: screenshots, journals, transcripts
 runs/
 
+# Replay server instance, rebuilt from a run's snapshot on demand
+server-replay/
+
 # Downloaded server + world
 server/jre/
 server/*.jar
