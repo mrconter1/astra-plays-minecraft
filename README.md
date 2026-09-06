@@ -53,6 +53,24 @@ npm run observe    # prints one text observation and exits
 npm run shot       # renders one screenshot into runs/ and exits
 ```
 
+## Watching it back
+
+```powershell
+npm run replay                        # newest run
+npm run replay -- runs/2026-09-06...  # a specific one
+npm run replay -- --inline            # embed the frames, one portable file
+```
+
+This writes `replay.html` into the run folder: every frame Astra saw, scrubbable,
+next to what it was thinking, the action it chose, and what came back. Arrow keys
+step, space plays. The strip under the vitals is health per turn with failed
+actions in orange, so a run's shape - a long safe stretch, then a cliff - is
+visible at a glance, and clicking it jumps there.
+
+Frames are referenced from `shots/` rather than embedded, because a 400-turn run
+inlines to several hundred megabytes. Keep the HTML next to its `shots/` folder,
+or pass `--inline` for a single file you can send someone.
+
 ## Configuration
 
 All of it in `.env`, see `.env.example`. The ones that matter:
@@ -79,6 +97,7 @@ summary.md                the current compacted narrative
 notes.md                  what Astra chose to remember
 state.json                goal, summary, compaction point
 usage.json                tokens and real credit cost for the run
+replay.html               built on demand, see below
 ```
 
 `npm run play -- --resume runs/<timestamp>` picks a run back up: goal, notes and
@@ -155,5 +174,8 @@ src/
   agent/openrouter.ts   chat completions, retries, cost tracking
   agent/memory.ts       journal, summary, notes, compaction
   agent/prompt.ts       system prompt and per-turn request builder
+scripts/
+  setup.mjs         the install steps npm install cannot do here
+  replay.mjs        builds the replay page from a run directory
 server/             install.ps1, start.ps1, and why the settings are what they are
 ```
