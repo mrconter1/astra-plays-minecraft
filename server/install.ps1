@@ -30,6 +30,14 @@ Write-Host "== astra-plays-minecraft server install ==" -ForegroundColor Cyan
 Write-Host "target dir : $here"
 Write-Host "version    : $Version"
 
+# Set-Content -Encoding utf8 writes a BOM in Windows PowerShell 5.1. Java reads
+# .properties files as ISO-8859-1, so those three bytes become part of the first
+# key: "eula" turns into a key the server never looks for, and the EULA reads as
+# unaccepted no matter what the file says. Write plain ASCII instead.
+function Write-PropertiesFile([string]$path, [string]$content) {
+  [System.IO.File]::WriteAllText($path, $content, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # ------------------------------------------------------------------- downloads
 # Invoke-WebRequest resolves piston-data.mojang.com to an IPv6 address that does
 # not route here, and then fails outright rather than falling back to the A
@@ -153,13 +161,13 @@ enable-command-block=false
 sync-chunk-writes=false
 motd=Astra plays Minecraft
 "@
-Set-Content -Path (Join-Path $here 'server.properties') -Value $props -Encoding utf8
+Write-PropertiesFile (Join-Path $here 'server.properties') $props
 Write-Host "properties : written (rcon on port $RconPort, online-mode off)" -ForegroundColor Green
 
 # ------------------------------------------------------------------------ eula
 $eulaFile = Join-Path $here 'eula.txt'
 if ($AcceptEula) {
-  Set-Content -Path $eulaFile -Value "eula=true" -Encoding utf8
+  Write-PropertiesFile $eulaFile "eula=true`n"
   Write-Host "eula       : accepted (you passed -AcceptEula)" -ForegroundColor Green
 } elseif (Test-Path $eulaFile) {
   Write-Host "eula       : already present" -ForegroundColor Green
