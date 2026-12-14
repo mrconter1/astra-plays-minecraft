@@ -1,14 +1,58 @@
 # astra-plays-minecraft
 
-A harness that lets an LLM ("Astra", any vision + tool-calling model on OpenRouter)
-play Minecraft on a single local server, turn by turn.
+A harness that lets a vision LLM play survival Minecraft turn by turn, with world
+time frozen while it thinks.
 
-The core idea, borrowed from `claude-flies-a-plane`: **world time is decoupled from
-thinking time.** The server sits under `/tick freeze` while Astra looks at a
-screenshot and decides what to do. The harness then runs the action and advances
-exactly the time it means to. A 40-second model call costs zero in-game seconds,
-so the agent is never punished for thinking, and a slow model and a fast one play
-the same game.
+## What it is
+
+"Astra" is any vision + tool-calling model on OpenRouter, playing as an ordinary
+player on a vanilla Minecraft Java server running on your own machine. Each turn
+it gets a first-person screenshot and a text readout, and answers with one
+action.
+
+The core idea, borrowed from an earlier experiment called `claude-flies-a-plane`:
+**world time is decoupled from thinking time.** The server sits under
+`/tick freeze` while Astra looks at a screenshot and decides what to do. The
+harness then runs the action and advances exactly the time it means to. A
+40-second model call costs zero in-game seconds, so the agent is never punished
+for thinking, and a slow model and a fast one play the same game.
+
+By default the model plays embodied: no block coordinates and no pathfinding. It
+has to find things in the picture and point at them, the way a person does.
+
+A sibling experiment in LLM embodiment is
+[block-grid](https://github.com/mrconter1/block-grid), where the model controls
+its body by writing small Python programs instead.
+
+## Status
+
+Written in September 2026. It is a working harness, not a benchmark: there are
+no published results yet. Run output (screenshots, journals, replays) is written
+to `runs/`, which is not checked in, so the run behaviour quoted further down is
+from the author's own runs and cannot be checked against files in this repo.
+
+What is in place:
+
+- the freeze, look, decide, act, step turn loop, in three tick modes
+- embodied and assisted play modes
+- a browser control panel and a cockpit where you can drive the same body by hand
+- per-run recording, and three kinds of replay (slideshow, in-game ghost, browser)
+- journal, summary and notes memory, with cost tracking per run
+- `npm test` covers the aim geometry and the loop guard
+
+## Requirements
+
+- Windows. The server scripts are PowerShell (`server/*.ps1`).
+- Node.js 20 or newer.
+- An OpenRouter API key.
+- Optional: a Minecraft Java 1.21.4 client, if you want to join and watch.
+
+**The Minecraft server jar is not included in this repo.**
+`npm run server:install` downloads the official server jar for `MC_VERSION` from
+Mojang's version manifest and checks its SHA1. It also downloads a Temurin 21 JRE
+into `server/jre` if no Java 21 or newer is on PATH. Mojang's EULA is not
+accepted for you: read https://aka.ms/MinecraftEULA and pass `-AcceptEula`, or
+write `server/eula.txt` yourself.
 
 ## The turn
 
@@ -47,7 +91,7 @@ npm start
 
 That is the whole thing. It starts the control panel, has the panel start the
 Minecraft server, waits for the world to load, opens a cockpit session and
-launches your browser at it. Cold machine to playable in about twenty seconds.
+launches your browser at it.
 Ctrl-C in that terminal stops everything it started.
 
 It checks first, so a missing jar, an unaccepted EULA or a missing `.env` fails
@@ -434,7 +478,7 @@ teacher than a stack trace.
 - **`TICK_MODE=strict` is the purist option and the brittle one.** Digging and
   pathfinding lean on server-side timers that behave oddly under a hard freeze, so
   long actions hit their timeout. `think` is the default for a reason.
-- **npm here blocks package install scripts**, so `npm install` alone leaves
+- **Where npm blocks package install scripts**, `npm install` alone leaves
   node-canvas without its binary and Playwright without a browser. That is what
   `npm run setup` is for.
 - **The server is `online-mode=false`** so the bot can join without a Mojang
@@ -469,7 +513,7 @@ src/
   replay/web.ts         re-enacts a run in a browser
   world/hud.ts          the caption above the head
 scripts/
-  setup.mjs         the install steps npm install cannot do here
+  setup.mjs         the install steps npm install may skip
   replay.mjs        builds the slideshow page from a run directory
 server/             install.ps1, start.ps1, replay.ps1, and why the settings are what they are
 ```
